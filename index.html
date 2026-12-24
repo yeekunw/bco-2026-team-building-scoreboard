@@ -1,59 +1,241 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
-    <title>Team Building Scoreboard</title>
-
-    <style>
-        body {
-            font-family: Arial, sans-serif;
-            text-align: center;
-            background: #f4f6f9;
-            padding: 30px;
-        }
-
-        h1 {
-            color: #1f4e79;
-        }
-
-        .button {
-            display: block;
-            max-width: 300px;
-            margin: 15px auto;
-            padding: 18px;
-            background: #1f4e79;
-            color: white;
-            text-decoration: none;
-            border-radius: 8px;
-            font-size: 18px;
-        }
-
-        .button:hover {
-            background: #163a5a;
-        }
-    </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team Scoreboard</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 1rem; }
+    button, input { font: inherit; padding: .45rem; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+    .board { overflow-x: auto; }
+    table { border-collapse: collapse; min-width: 900px; width: 100%; }
+    th, td { border: 1px solid #bbb; padding: .4rem; text-align: center; }
+    th:first-child, td:first-child { text-align: left; }
+    th { background: #204f73; color: white; }
+    .total { background: #ffa500; color: black; font-weight: 700; }
+    .section { background: #d8f0f8; font-weight: 700; }
+    .score-input { width: 5rem; }
+    #message { margin: .5rem 0; color: #9a271d; }
+  </style>
 </head>
-
 <body>
+  <h1>Team Scoreboard</h1>
 
-    <h1>Team Building Competition</h1>
+  <div class="toolbar">
+    <button id="guestButton">View as guest</button>
+    <button id="showLoginButton">Committee sign in</button>
+    <button id="logoutButton" hidden>Sign out</button>
+    <span id="status">Loading…</span>
+  </div>
 
-    <p>Welcome to the Live Scoring System</p>
+  <form id="loginForm" hidden>
+    <input id="email" type="email" placeholder="Committee email" required>
+    <input id="password" type="password" placeholder="Password" required>
+    <button type="submit">Sign in</button>
+  </form>
 
-    <a class="button" href="judge.html">
-        Judge Scoring
-    </a>
+  <p id="committeeNames"></p>
+  <p id="message" role="status"></p>
+  <div class="board"><table id="board"></table></div>
 
-    <a class="button" href="scoreboard.html">
-        Live Scoreboard
-    </a>
+  <script type="module">
+    import { createClient } from
+      'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
-    <a class="button" href="leaderboard.html">
-        Team Rankings
-    </a>
+    // Replace with your Supabase Project URL and publishable/anon key.
+    const SUPABASE_URL = 'https://YOUR-PROJECT.supabase.co';
+    const SUPABASE_KEY = 'YOUR-PUBLISHABLE-OR-ANON-KEY';
+    const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
+    let user = null;
+    let teams = [];
+    let events = [];
+    let scores = [];
+    let profiles = [];
+    const $ = (id) => document.getElementById(id);
+    const escapeHtml = (s) => String(s).replace(/[&<>"']/g, c =>
+      ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const isCommittee = () => !!user;
+
+    function scoreFor(teamId, eventId, entryKey) {
+      return scores.find(s =>
+        s.team_id === teamId && s.event_id === eventId &&
+        s.entry_key === entryKey);
+    }
+
+    async function loadData() {
+      $('message').textContent = '';
+      const results = await Promise.all([
+        supabase.from('teams').select('*').order('display_order'),
+        supabase.from('events').select('*').order('display_order'),
+        supabase.from('scores').select('*'),
+        supabase.from('committee_profiles').select('display_name')
+      ]);
+      for (const r of results) if (r.error) throw r.error;
+      [teams, events, scores, profiles] = results.map(r => r.data);
+      $('committeeNames').textContent = profiles.length
+        ? 'Committee display names: ' +
+          profiles.map(p => p.display_name).join(', ')
+        : '';
+      render();
+    }
+
+    function render() {
+      const totals = Object.fromEntries(teams.map(t => [t.id, 0]));
+      for (const s of scores) totals[s.team_id] =
+        (totals[s.team_id] || 0) + Number(s.points);
+
+      const sorted = [...teams].sort((a,b) =>
+        totals[b.id] - totals[a.id]);
+      const ranks = Object.fromEntries(sorted.map((t,i) => [t.id, i + 1]));
+
+      let html = '<thead><tr><th>Score / Team</th>';
+      for (const t of teams) {
+        html += `<th>${isCommittee()
+          ? `<input data-team="${t.id}" value="${escapeHtml(t.name)}" aria-label="Team name">`
+          : escapeHtml(t.name)}</th>`;
+      }
+      html += '</tr></thead><tbody><tr><th>Total / Rank</th>';
+      for (const t of teams) {
+        html += `<td class="total">${totals[t.id]}<br>#${ranks[t.id]}</td>`;
+      }
+      html += '</tr>';
+
+      for (const e of events) {
+        html += `<tr><th>${escapeHtml(e.name)}</th>`;
+        for (const t of teams) {
+          const aggregate = scores
+            .filter(s => s.team_id === t.id && s.event_id === e.id)
+            .reduce((sum,s) => sum + Number(s.points), 0);
+
+          const key = e.category === 'performance'
+            ? (user ? user.id : null) : 'shared';
+          const mine = key ? scoreFor(t.id, e.id, key) : null;
+
+          if (isCommittee()) {
+            const inputValue = mine
+              ? (e.category === 'late_demerit'
+                  ? Math.abs(Number(mine.points)) : mine.points)
+              : '';
+            const extra = e.category === 'performance'
+              ? `<small>Team total: ${aggregate}</small>` : '';
+            html += `<td><input class="score-input" type="number"
+              data-team="${t.id}" data-event="${e.id}"
+              data-category="${e.category}" value="${inputValue}"
+              aria-label="${escapeHtml(e.name)} score for ${escapeHtml(t.name)}">
+              ${extra}</td>`;
+          } else {
+            html += `<td>${e.category === 'performance' ? aggregate :
+              (mine ? mine.points : '')}</td>`;
+          }
+        }
+        html += '</tr>';
+      }
+      $('board').innerHTML = html;
+      bindEditors();
+    }
+
+    function bindEditors() {
+      document.querySelectorAll('[data-team]:not([data-event])')
+        .forEach(input => input.addEventListener('change', async () => {
+          const { error } = await supabase.from('teams')
+            .update({ name: input.value.trim() })
+            .eq('id', input.dataset.team);
+          if (error) showError(error.message);
+          else await loadData();
+        }));
+
+      document.querySelectorAll('[data-event]')
+        .forEach(input => input.addEventListener('change', async () => {
+          const category = input.dataset.category;
+          let points = Number(input.value);
+          if (!Number.isFinite(points)) return showError('Enter a valid score.');
+
+          if (category === 'late_demerit') {
+            if (points < 10 || points > 100) {
+              return showError('Enter a demerit from 10 to 100.');
+            }
+            points = -points;
+          }
+
+          const entryKey = category === 'performance' ? user.id : 'shared';
+          const { error } = await supabase.from('scores').upsert({
+            team_id: input.dataset.team,
+            event_id: input.dataset.event,
+            entry_key: entryKey,
+            points
+          }, { onConflict: 'team_id,event_id,entry_key' });
+
+          if (error) showError(error.message);
+          else await loadData();
+        }));
+    }
+
+    function showError(text) {
+      $('message').textContent = text;
+    }
+
+    $('guestButton').addEventListener('click', async () => {
+      user = null;
+      $('loginForm').hidden = true;
+      $('logoutButton').hidden = true;
+      $('status').textContent = 'Guest view — read only';
+      await loadData();
+    });
+
+    $('showLoginButton').addEventListener('click', () => {
+      $('loginForm').hidden = false;
+    });
+
+    $('loginForm').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: $('email').value,
+        password: $('password').value
+      });
+      if (error) return showError(error.message);
+
+      user = data.user;
+      const { data: profile, error: profileError } = await supabase
+        .from('committee_profiles')
+        .select('display_name')
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (profileError || !profile) {
+        await supabase.auth.signOut();
+        user = null;
+        return showError('This account has not been approved as committee.');
+      }
+
+      const name = prompt('Enter the username to publish on the webpage:',
+        profile.display_name);
+      if (name && name.trim()) {
+        const { error: updateError } = await supabase
+          .from('committee_profiles')
+          .update({ display_name: name.trim() })
+          .eq('user_id', user.id);
+        if (updateError) return showError(updateError.message);
+      }
+
+      $('loginForm').hidden = true;
+      $('logoutButton').hidden = false;
+      $('status').textContent = `Committee: ${name || profile.display_name}`;
+      await loadData();
+    });
+
+    $('logoutButton').addEventListener('click', async () => {
+      await supabase.auth.signOut();
+      user = null;
+      $('logoutButton').hidden = true;
+      $('status').textContent = 'Signed out';
+      await loadData();
+    });
+
+    $('status').textContent = 'Guest view — read only';
+    loadData().catch(e => showError(e.message));
+    setInterval(() => loadData().catch(e => showError(e.message)), 10000);
+  </script>
 </body>
 </html>
