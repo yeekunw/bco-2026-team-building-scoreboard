@@ -13,3 +13,13 @@ label{display:block;font-weight:700;font-size:.9rem;margin:14px 0}label small{fo
 .breakdown{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin:16px 0;font-size:.88rem}.breakdown div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #eef2f8;padding-bottom:5px}.breakdown strong{overflow-wrap:anywhere}.details{font-size:.86rem;color:#536886}.details ul{padding-left:20px;overflow-wrap:anywhere}
 dialog{border:0;width:min(560px,calc(100% - 24px));max-height:90vh;padding:24px;color:#09285d}dialog::backdrop{background:#001538aa}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}#notice:not(:empty),#edit-error:not(:empty){padding:12px;background:#fff0e8;color:#8c2c14;border-radius:8px;margin-bottom:12px}footer{padding:15px 0 32px;color:#60718d;text-align:center;font-size:.85rem}
 [hidden]{display:none!important}@media(max-width:420px){.hero{padding-top:26px}.form-grid{grid-template-columns:1fr}.team-list{grid-template-columns:1fr}}
+.qr-block{text-align:center;border-top:1px solid #e6edf7;margin-top:24px;padding-top:20px;font-size:.88rem}
+.qr-block img{max-width:160px;width:100%;height:auto;background:white}.qr-block p{margin:8px 0}
+.qr-block a{color:#0752a2;overflow-wrap:anywhere}.home-card,.profile-card{max-width:560px;margin:12px auto}
+.profile-card{text-align:center}.profile-card label{text-align:left}.profile-card h3{margin-bottom:0}
+.avatar,.avatar-placeholder{display:block;width:100px;height:100px;margin:20px auto 10px;border-radius:50%;object-fit:cover;background:#e8effb}
+.avatar-placeholder{display:grid;place-items:center;font-size:2.5rem}
+.bottom-nav{position:fixed;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:4px;padding:8px 12px max(8px,env(safe-area-inset-bottom));background:#fff;box-shadow:0 -4px 20px #09285d20;z-index:5}
+.bottom-nav button{display:grid;gap:2px;justify-items:center;min-width:85px;background:transparent;color:#61718b;font-size:.74rem}
+.bottom-nav button span{font-size:1.3rem;line-height:1}.bottom-nav button[aria-current=page]{color:#0752a2;background:#e8effb}
+body:has(.bottom-nav:not([hidden])){padding-bottom:80px}

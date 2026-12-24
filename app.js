@@ -3,11 +3,13 @@
 const $ = (selector) => document.querySelector(selector);
 const config = window.BCO_CONFIG;
 const sessionKey = "bco-2026-session";
+const photoKey = "bco-2026-photo";
 const closeTime = Date.parse("2027-01-23T23:59:59+08:00");
 let session = sessionStorage.getItem(sessionKey);
 let board = null;
 let editing = null;
 let refreshing = false;
+let currentTab = "home";
 
 function message(text) {
   $("#notice").textContent = text;
@@ -21,8 +23,7 @@ async function rpc(name, payload) {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      apikey: config.supabaseKey,
-      Authorization: `Bearer ${config.supabaseKey}`
+      apikey: config.supabaseKey
     },
     body: JSON.stringify(payload)
   });
@@ -54,6 +55,7 @@ function total(team) {
 
 function render() {
   const list = $("#team-list");
+  const expanded = new Set([...list.querySelectorAll("details[open]")].map((item) => item.dataset.key));
   list.replaceChildren();
   const sorted = [...board.teams].sort((a, b) => {
     const difference = total(b) - total(a);
@@ -84,12 +86,23 @@ function render() {
     });
     card.append(breakdown);
     const details = element("details", null, "details");
+    details.dataset.key = `performance-${team.id}`;
+    details.open = expanded.has(details.dataset.key);
     details.append(element("summary", "Performance breakdown"));
     const judges = element("ul");
     if (!team.performance.length) judges.append(element("li", "No performance scores yet"));
     team.performance.forEach((item) => judges.append(element("li", `${item.name}: ${item.score}`)));
     details.append(judges);
     card.append(details);
+    const members = element("details", null, "details");
+    members.dataset.key = `members-${team.id}`;
+    members.open = expanded.has(members.dataset.key);
+    members.append(element("summary", `Team members (${team.members.length})`));
+    const names = element("ul");
+    if (!team.members.length) names.append(element("li", "No team members imported yet"));
+    team.members.forEach((name) => names.append(element("li", name)));
+    members.append(names);
+    card.append(members);
     if (board.committee_id !== null) {
       const button = element("button", "Edit team", "secondary");
       button.type = "button";
@@ -100,6 +113,38 @@ function render() {
   });
   $("#visitors").textContent = `Visitors online: ${board.active}`;
   $("#role").textContent = board.committee_id === null ? "Guest" : "Committee";
+  $("#profile-name").textContent = board.display_name || "Your profile";
+  $("#profile-role").textContent = board.committee_id === null ? "Guest" : "Committee";
+}
+
+function showTab(tab) {
+  currentTab = tab;
+  $("#home-view").hidden = tab !== "home";
+  $("#board").hidden = tab !== "rankings";
+  $("#profile-view").hidden = tab !== "profile";
+  document.querySelectorAll("#navigation button").forEach((button) => {
+    if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+}
+
+function showLanding() {
+  $("#login").hidden = false;
+  $("#home-view").hidden = true;
+  $("#board").hidden = true;
+  $("#profile-view").hidden = true;
+  $("#navigation").hidden = true;
+  $("#guest-form").hidden = true;
+  $("#committee-form").hidden = true;
+  $("#visitors").textContent = "Visitors: —";
+}
+
+function displayPhoto() {
+  const photo = sessionStorage.getItem(photoKey);
+  $("#avatar").hidden = !photo;
+  $("#avatar-placeholder").hidden = !!photo;
+  if (photo) $("#avatar").src = photo;
+  else $("#avatar").removeAttribute("src");
 }
 
 function updateCountdown() {
@@ -120,18 +165,21 @@ async function refresh() {
   try {
     board = await rpc("bco_2026_read", { p_token: session });
     $("#login").hidden = true;
-    $("#board").hidden = false;
+    $("#navigation").hidden = false;
+    showTab(currentTab);
     $("#connection").textContent = "Live";
     message("");
     render();
+    displayPhoto();
   } catch (error) {
     $("#connection").textContent = "Not connected";
     message(error.message);
     if (error.message.includes("Session expired")) {
       sessionStorage.removeItem(sessionKey);
+      sessionStorage.removeItem(photoKey);
       session = null;
-      $("#login").hidden = false;
-      $("#board").hidden = true;
+      board = null;
+      showLanding();
     }
   } finally {
     refreshing = false;
@@ -145,6 +193,8 @@ async function signIn(payload, button) {
     session = data.token;
     sessionStorage.setItem(sessionKey, session);
     $("#committee-form").reset();
+    $("#guest-form").reset();
+    currentTab = "home";
     await refresh();
   } catch (error) {
     message(error.message);
@@ -171,13 +221,70 @@ function whole(value) {
   return BigInt(value);
 }
 
-$("#guest").addEventListener("click", (event) => signIn({}, event.currentTarget));
-$("#show-committee").addEventListener("click", () => { $("#committee-form").hidden = false; });
+$("#show-guest").addEventListener("click", () => {
+  $("#guest-form").hidden = false;
+  $("#committee-form").hidden = true;
+});
+$("#show-committee").addEventListener("click", () => {
+  $("#guest-form").hidden = true;
+  $("#committee-form").hidden = false;
+});
+$("#guest-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  signIn({ p_employee_id: form.elements.employee.value, p_name: form.elements.display.value },
+    form.querySelector('button[type="submit"]'));
+});
 $("#committee-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   signIn({ p_employee_id: form.elements.employee.value, p_pin: form.elements.pin.value,
     p_name: form.elements.display.value }, form.querySelector('button[type="submit"]'));
+});
+document.querySelectorAll("#navigation button").forEach((button) => {
+  button.addEventListener("click", () => showTab(button.dataset.tab));
+});
+$("#open-rankings").addEventListener("click", () => showTab("rankings"));
+$("#photo").addEventListener("change", (event) => {
+  const input = event.currentTarget;
+  const file = input.files[0];
+  if (!file) return;
+  if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) {
+    message("Choose an image smaller than 5 MB.");
+    input.value = "";
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const scale = Math.min(256 / image.width, 256 / image.height, 1);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(image.width * scale));
+      canvas.height = Math.max(1, Math.round(image.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Unable to process this picture.");
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      sessionStorage.setItem(photoKey, canvas.toDataURL("image/jpeg", 0.82));
+      displayPhoto();
+      message("");
+    } catch (error) {
+      message(`Could not save your picture on this device: ${error.message}`);
+    } finally {
+      URL.revokeObjectURL(url);
+      input.value = "";
+    }
+  };
+  image.onerror = () => {
+    URL.revokeObjectURL(url);
+    input.value = "";
+    message("Could not read that picture. Choose a valid image.");
+  };
+  image.src = url;
+});
+$("#remove-photo").addEventListener("click", () => {
+  sessionStorage.removeItem(photoKey);
+  displayPhoto();
 });
 $("#cancel-edit").addEventListener("click", () => $("#edit-dialog").close());
 $("#edit-form").addEventListener("submit", async (event) => {
@@ -214,11 +321,12 @@ $("#signout").addEventListener("click", async (event) => {
   try {
     await rpc("bco_2026_logout", { p_token: session });
     sessionStorage.removeItem(sessionKey);
+    sessionStorage.removeItem(photoKey);
     session = null;
     board = null;
-    $("#login").hidden = false;
-    $("#board").hidden = true;
-    $("#visitors").textContent = "Visitors: —";
+    currentTab = "home";
+    showLanding();
+    displayPhoto();
     $("#connection").textContent = "Not connected";
     message("");
   } catch (error) {

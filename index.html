@@ -28,23 +28,60 @@
       <h2>Join the fun 🎉</h2>
       <p>Guests can watch the rankings. Committee members can update scores.</p>
       <div class="login-options">
-        <button id="guest" type="button">Continue as guest</button>
+        <button id="show-guest" type="button">Guest sign in</button>
         <button id="show-committee" type="button" class="secondary">Committee sign in</button>
       </div>
+      <form id="guest-form" hidden>
+        <label>Employee ID<input name="employee" required autocomplete="username"></label>
+        <label>Display name<input name="display" maxlength="40" required></label>
+        <button type="submit">Continue as guest</button>
+      </form>
       <form id="committee-form" hidden>
         <label>Employee ID<input name="employee" required autocomplete="username"></label>
         <label>Shared PIN<input name="pin" type="password" required autocomplete="current-password"></label>
         <label>Display name <small>Visible to everyone</small><input name="display" maxlength="40" required></label>
         <button type="submit">Sign in</button>
       </form>
+      <div class="qr-block">
+        <img src="scoreboard_qr.svg" alt="QR code for the scoreboard website" width="160" height="160">
+        <p>Scan on another phone to open this page.</p>
+        <a href="https://yeekunw.github.io/bco-2026-team-building-scoreboard/">Open the scoreboard link</a>
+      </div>
+    </section>
+    <section id="home-view" hidden>
+      <div class="panel home-card">
+        <p class="eyebrow">WELCOME TO BCO 2026</p>
+        <h2>Ready, set, team up! 🎉</h2>
+        <p>Follow the games, discover your team and cheer everyone on.</p>
+        <button id="open-rankings" type="button">View rankings 🏆</button>
+        <div class="qr-block">
+          <img src="scoreboard_qr.svg" alt="QR code for the scoreboard website" width="160" height="160">
+          <p>Scan on another phone to open this page.</p>
+        </div>
+      </div>
     </section>
     <section id="board" hidden>
       <div class="board-heading">
         <div><p class="eyebrow">THE LEADERBOARD</p><h2>Let the games begin! 🏆</h2></div>
-        <div class="toolbar"><span id="role"></span><button id="signout" class="secondary" type="button">Sign out</button></div>
+        <div class="toolbar"><span id="role"></span></div>
       </div>
       <p class="hint">Scores refresh automatically. Tied teams share the same rank.</p>
       <div id="team-list" class="team-list"></div>
+    </section>
+    <section id="profile-view" hidden>
+      <div class="panel profile-card">
+        <h2>My profile</h2>
+        <img id="avatar" class="avatar" alt="Your profile picture" hidden>
+        <div id="avatar-placeholder" class="avatar-placeholder" aria-hidden="true">👤</div>
+        <h3 id="profile-name"></h3>
+        <p id="profile-role" class="hint"></p>
+        <label>Choose a profile picture
+          <input id="photo" type="file" accept="image/*">
+        </label>
+        <p class="hint">Your picture stays in this browser session and is removed when you sign out. Other people cannot see it.</p>
+        <button id="remove-photo" type="button" class="secondary">Remove picture</button>
+        <button id="signout" type="button" class="secondary">Sign out</button>
+      </div>
     </section>
   </main>
   <dialog id="edit-dialog">
@@ -64,6 +101,11 @@
       <div class="toolbar"><button type="submit">Save changes</button><button id="cancel-edit" class="secondary" type="button">Cancel</button></div>
     </form>
   </dialog>
+  <nav id="navigation" class="bottom-nav" aria-label="Main navigation" hidden>
+    <button type="button" data-tab="home" aria-current="page"><span aria-hidden="true">⌂</span>Home</button>
+    <button type="button" data-tab="rankings"><span aria-hidden="true">🏆</span>Rankings</button>
+    <button type="button" data-tab="profile"><span aria-hidden="true">👤</span>Profile</button>
+  </nav>
   <footer class="wrap">Made for a day of fun, teamwork and friendly competition ✨</footer>
 </body>
 </html>
