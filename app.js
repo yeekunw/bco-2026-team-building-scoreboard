@@ -124,6 +124,9 @@ function render() {
     header.append(title, element("span", score.toString(), "total"));
     card.append(header);
     if (board.committee_id !== null) {
+      if (!Array.isArray(team.performance)) {
+        throw new Error("Performance scores are unavailable. Update the scoreboard database.");
+      }
       const breakdown = element("div", null, "breakdown");
       const performance = team.performance.reduce((sum, item) => sum + BigInt(item.score), 0n);
       [
@@ -135,16 +138,21 @@ function render() {
         breakdown.append(row);
       });
       card.append(breakdown);
-      const details = element("details", null, "details");
-      details.dataset.key = `performance-${team.id}`;
-      details.open = expanded.has(details.dataset.key);
-      details.append(element("summary", "Performance breakdown"));
-      const judges = element("ul");
-      if (!team.performance.length) judges.append(element("li", "No performance scores yet"));
-      team.performance.forEach((item) => judges.append(element("li", `${item.name}: ${item.score}`)));
-      details.append(judges);
-      card.append(details);
     }
+    const details = element("details", null, "details");
+    details.dataset.key = `performance-${team.id}`;
+    details.open = expanded.has(details.dataset.key);
+    details.append(element("summary", "Performance breakdown"));
+    const judges = element("ul");
+    if (!Array.isArray(team.performance)) {
+      judges.append(element("li", "Unavailable. The scoreboard database needs updating."));
+    } else if (!team.performance.length) {
+      judges.append(element("li", "No performance scores yet"));
+    } else {
+      team.performance.forEach((item) => judges.append(element("li", `${item.name}: ${item.score}`)));
+    }
+    details.append(judges);
+    card.append(details);
     const members = element("details", null, "details");
     members.dataset.key = `members-${team.id}`;
     members.open = expanded.has(members.dataset.key);
