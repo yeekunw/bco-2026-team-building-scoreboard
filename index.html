@@ -26,21 +26,13 @@
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="login" class="panel login">
       <h2>Join the fun 🎉</h2>
-      <p>Guests can watch the rankings. Committee members can update scores.</p>
-      <div class="login-options">
-        <button id="show-guest" type="button">Guest sign in</button>
-        <button id="show-committee" type="button" class="secondary">Committee sign in</button>
-      </div>
-      <form id="guest-form" hidden>
+      <p>Sign in with your employee ID. Committee members will also enter the shared PIN.</p>
+      <form id="login-form">
         <label>Employee ID<input name="employee" required autocomplete="username"></label>
         <label>Display name<input name="display" maxlength="40" required></label>
-        <button type="submit">Continue as guest</button>
-      </form>
-      <form id="committee-form" hidden>
-        <label>Employee ID<input name="employee" required autocomplete="username"></label>
-        <label>Shared PIN<input name="pin" type="password" required autocomplete="current-password"></label>
-        <label>Display name <small>Visible to everyone</small><input name="display" maxlength="40" required></label>
+        <label id="pin-label" hidden>Shared PIN<input name="pin" type="password" autocomplete="current-password"></label>
         <button type="submit">Sign in</button>
+        <button id="change-employee" type="button" class="secondary" hidden>Change employee ID</button>
       </form>
       <div class="qr-block">
         <img src="scoreboard_qr.svg" alt="QR code for the scoreboard website" width="160" height="160">
@@ -80,6 +72,7 @@
         </label>
         <p class="hint">Your picture stays in this browser session and is removed when you sign out. Other people cannot see it.</p>
         <button id="remove-photo" type="button" class="secondary">Remove picture</button>
+        <button id="switch-committee" type="button" class="secondary" hidden>Sign in as committee</button>
         <button id="signout" type="button" class="secondary">Sign out</button>
       </div>
     </section>
@@ -88,7 +81,7 @@
     <form id="edit-form">
       <h2 id="edit-title">Edit team</h2>
       <p class="hint">Late demerit: enter 0 or a positive number from 10 to 100. It will be deducted.</p>
-      <label>Team name<input name="name" maxlength="40" required></label>
+      <label>Team country<select name="name" required></select></label>
       <div class="form-grid">
         <label>Late demerit<input name="late" type="number" min="0" max="100" step="1" required></label>
         <label>Boom<input name="boom" type="number" min="0" step="1" required></label>

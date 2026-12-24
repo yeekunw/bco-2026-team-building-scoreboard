@@ -10,6 +10,7 @@ let board = null;
 let editing = null;
 let refreshing = false;
 let currentTab = "home";
+let awaitingPin = false;
 
 function message(text) {
   $("#notice").textContent = text;
@@ -35,6 +36,9 @@ async function rpc(name, payload) {
     throw new Error(`Server returned an invalid response (HTTP ${response.status}).`);
   }
   if (!response.ok || (data && data.error)) {
+    if (data && data.code === "23505" && (data.message || "").includes("bco_2026_teams_name_unique")) {
+      throw new Error("That country was selected by another team. Close the editor and try another.");
+    }
     throw new Error((data && (data.message || data.error)) || `Request failed (HTTP ${response.status}).`);
   }
   return data;
@@ -106,7 +110,17 @@ function render() {
     if (board.committee_id !== null) {
       const button = element("button", "Edit team", "secondary");
       button.type = "button";
-      button.addEventListener("click", () => openEditor(team));
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const countries = await rpc("bco_2026_countries", { p_token: session });
+          openEditor(team, countries);
+        } catch (error) {
+          message(error.message);
+        } finally {
+          button.disabled = false;
+        }
+      });
       card.append(button);
     }
     list.append(card);
@@ -115,6 +129,7 @@ function render() {
   $("#role").textContent = board.committee_id === null ? "Guest" : "Committee";
   $("#profile-name").textContent = board.display_name || "Your profile";
   $("#profile-role").textContent = board.committee_id === null ? "Guest" : "Committee";
+  $("#switch-committee").hidden = board.committee_id !== null || !board.eligible_committee;
 }
 
 function showTab(tab) {
@@ -134,8 +149,7 @@ function showLanding() {
   $("#board").hidden = true;
   $("#profile-view").hidden = true;
   $("#navigation").hidden = true;
-  $("#guest-form").hidden = true;
-  $("#committee-form").hidden = true;
+  resetLoginForm();
   $("#visitors").textContent = "Visitors: —";
 }
 
@@ -186,27 +200,44 @@ async function refresh() {
   }
 }
 
-async function signIn(payload, button) {
-  button.disabled = true;
-  try {
-    const data = await rpc("bco_2026_login", payload);
-    session = data.token;
-    sessionStorage.setItem(sessionKey, session);
-    $("#committee-form").reset();
-    $("#guest-form").reset();
-    currentTab = "home";
-    await refresh();
-  } catch (error) {
-    message(error.message);
-  } finally {
-    button.disabled = false;
-  }
+function resetLoginForm() {
+  const form = $("#login-form");
+  form.reset();
+  form.elements.employee.readOnly = false;
+  form.elements.pin.required = false;
+  $("#pin-label").hidden = true;
+  $("#change-employee").hidden = true;
+  awaitingPin = false;
 }
 
-function openEditor(team) {
+function openEditor(team, countries) {
   editing = { id: team.id, version: team.version };
   const form = $("#edit-form");
-  form.elements.name.value = team.name;
+  const select = form.elements.name;
+  select.replaceChildren();
+  const normalized = (name) => name.trim().toUpperCase();
+  const selectedCountry = countries.find((country) => normalized(country) === normalized(team.name));
+  const defaultName = `Team ${String(team.id).padStart(2, "0")}`;
+  if (!selectedCountry) {
+    const current = element("option", `Keep current name: ${team.name}`);
+    current.value = team.name;
+    select.append(current);
+  } else {
+    const release = element("option", `Release country (${defaultName})`);
+    release.value = defaultName;
+    release.disabled = board.teams.some((other) =>
+      other.id !== team.id && normalized(other.name) === normalized(defaultName));
+    select.append(release);
+  }
+  for (const country of countries) {
+    const used = board.teams.some((other) =>
+      other.id !== team.id && normalized(other.name) === normalized(country));
+    const option = element("option", used ? `${country} (already selected)` : country);
+    option.value = country;
+    option.disabled = used;
+    select.append(option);
+  }
+  select.value = selectedCountry || team.name;
   for (const key of ["boom", "quiz", "speedy", "flip"]) form.elements[key].value = team[key];
   form.elements.late.value = (-BigInt(team.late)).toString();
   const own = team.performance.find((item) => item.judge_id === board.committee_id);
@@ -221,25 +252,57 @@ function whole(value) {
   return BigInt(value);
 }
 
-$("#show-guest").addEventListener("click", () => {
-  $("#guest-form").hidden = false;
-  $("#committee-form").hidden = true;
+$("#change-employee").addEventListener("click", () => {
+  const form = $("#login-form");
+  form.elements.employee.readOnly = false;
+  form.elements.pin.value = "";
+  form.elements.pin.required = false;
+  $("#pin-label").hidden = true;
+  $("#change-employee").hidden = true;
+  awaitingPin = false;
+  message("");
+  form.elements.employee.focus();
 });
-$("#show-committee").addEventListener("click", () => {
-  $("#guest-form").hidden = true;
-  $("#committee-form").hidden = false;
-});
-$("#guest-form").addEventListener("submit", (event) => {
+$("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
-  signIn({ p_employee_id: form.elements.employee.value, p_name: form.elements.display.value },
-    form.querySelector('button[type="submit"]'));
-});
-$("#committee-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  signIn({ p_employee_id: form.elements.employee.value, p_pin: form.elements.pin.value,
-    p_name: form.elements.display.value }, form.querySelector('button[type="submit"]'));
+  const button = form.querySelector('button[type="submit"]');
+  const changeButton = $("#change-employee");
+  button.disabled = true;
+  changeButton.disabled = true;
+  form.elements.employee.readOnly = true;
+  try {
+    const employee = form.elements.employee.value.trim();
+    const name = form.elements.display.value.trim();
+    if (!employee || !name) throw new Error("Enter an employee ID and display name.");
+    if (!awaitingPin) {
+      const role = await rpc("bco_2026_role", { p_employee_id: employee });
+      if (role.committee) {
+        awaitingPin = true;
+        $("#pin-label").hidden = false;
+        form.elements.pin.required = true;
+        changeButton.hidden = false;
+        message("Committee member: enter the shared PIN.");
+        form.elements.pin.focus();
+        return;
+      }
+    }
+    const payload = { p_employee_id: employee, p_name: name };
+    if (awaitingPin) payload.p_pin = form.elements.pin.value;
+    const data = await rpc("bco_2026_login", payload);
+    session = data.token;
+    sessionStorage.setItem(sessionKey, session);
+    resetLoginForm();
+    currentTab = "home";
+    await refresh();
+    if (data.pin_rejected && board) message("Five incorrect PIN attempts. You are signed in as a guest.");
+  } catch (error) {
+    message(error.message);
+  } finally {
+    button.disabled = false;
+    changeButton.disabled = false;
+    if (!awaitingPin) form.elements.employee.readOnly = false;
+  }
 });
 document.querySelectorAll("#navigation button").forEach((button) => {
   button.addEventListener("click", () => showTab(button.dataset.tab));
@@ -315,9 +378,9 @@ $("#edit-form").addEventListener("submit", async (event) => {
     button.disabled = false;
   }
 });
-$("#signout").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  button.disabled = true;
+async function signOut(switchToCommittee) {
+  $("#signout").disabled = true;
+  $("#switch-committee").disabled = true;
   try {
     await rpc("bco_2026_logout", { p_token: session });
     sessionStorage.removeItem(sessionKey);
@@ -328,13 +391,16 @@ $("#signout").addEventListener("click", async (event) => {
     showLanding();
     displayPhoto();
     $("#connection").textContent = "Not connected";
-    message("");
+    message(switchToCommittee ? "Enter your employee ID to sign in as committee." : "");
   } catch (error) {
     message(error.message);
   } finally {
-    button.disabled = false;
+    $("#signout").disabled = false;
+    $("#switch-committee").disabled = false;
   }
-});
+}
+$("#signout").addEventListener("click", () => signOut(false));
+$("#switch-committee").addEventListener("click", () => signOut(true));
 
 updateCountdown();
 setInterval(updateCountdown, 30000);
