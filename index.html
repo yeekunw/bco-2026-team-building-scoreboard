@@ -60,6 +60,15 @@
       <p class="hint">Scores refresh automatically. Tied teams share the same rank.</p>
       <div id="team-list" class="team-list"></div>
     </section>
+    <section id="chart-view" hidden>
+      <div class="panel chart-panel">
+        <p class="eyebrow">THE LEADERBOARD</p>
+        <h2>Top 5 teams 📊</h2>
+        <p class="hint">Scores update automatically. Ties share a rank and are ordered by team number; only five teams are shown.</p>
+        <ol id="top-five-chart" class="chart-list" aria-label="Top five teams and scores"></ol>
+        <p class="hint">Bars start at zero. Negative scores extend to the left.</p>
+      </div>
+    </section>
     <section id="profile-view" hidden>
       <div class="panel profile-card">
         <h2>My profile</h2>
@@ -97,6 +106,7 @@
   <nav id="navigation" class="bottom-nav" aria-label="Main navigation" hidden>
     <button type="button" data-tab="home" aria-current="page"><span aria-hidden="true">⌂</span>Home</button>
     <button type="button" data-tab="rankings"><span aria-hidden="true">🏆</span>Rankings</button>
+    <button type="button" data-tab="chart"><span aria-hidden="true">📊</span>Top 5</button>
     <button type="button" data-tab="profile"><span aria-hidden="true">👤</span>Profile</button>
   </nav>
   <footer class="wrap">Made for a day of fun, teamwork and friendly competition ✨</footer>

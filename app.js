@@ -52,25 +52,70 @@ function element(tag, text, className) {
 }
 
 function total(team) {
+  if ("total" in team) return BigInt(team.total);
   return ["late", "boom", "quiz", "speedy", "flip"].reduce(
     (sum, key) => sum + BigInt(team[key]), 0n
   ) + team.performance.reduce((sum, item) => sum + BigInt(item.score), 0n);
+}
+
+function rankedTeams(teams) {
+  const sorted = teams.map((team) => ({ team, score: total(team) }));
+  sorted.sort((a, b) => {
+    const difference = b.score - a.score;
+    return difference > 0n ? 1 : difference < 0n ? -1 : a.team.id - b.team.id;
+  });
+  let rank = 0;
+  let lastScore = null;
+  return sorted.map((entry, index) => {
+    if (lastScore === null || entry.score !== lastScore) rank = index + 1;
+    lastScore = entry.score;
+    return { ...entry, rank };
+  });
+}
+
+function renderTopFive(ranked) {
+  const list = $("#top-five-chart");
+  list.replaceChildren();
+  const top = ranked.slice(0, 5);
+  if (!top.length) {
+    list.append(element("li", "No team scores yet.", "hint"));
+    return;
+  }
+  const minimum = top.reduce((value, entry) => entry.score < value ? entry.score : value, 0n);
+  const maximum = top.reduce((value, entry) => entry.score > value ? entry.score : value, 0n);
+  const range = maximum - minimum;
+  const position = (value) => range === 0n ? 50 : Number((value - minimum) * 10000n / range) / 100;
+  const zero = position(0n);
+  top.forEach(({ team, score, rank }) => {
+    const row = element("li", null, "chart-row");
+    const label = element("div", null, "chart-label");
+    const name = element("div", null, "chart-name");
+    name.append(element("strong", team.name),
+      element("small", `Team ${String(team.id).padStart(2, "0")}`));
+    label.append(element("span", `#${rank}`, "chart-rank"), name,
+      element("span", `${score} pts`, "chart-score"));
+    const track = element("div", null, "chart-track");
+    track.setAttribute("aria-hidden", "true");
+    const axis = element("span", null, "chart-zero");
+    axis.style.left = `${zero}%`;
+    const bar = element("span", null, "chart-bar");
+    if (rank <= 3) bar.classList.add(`rank-${rank}`);
+    const end = position(score);
+    bar.style.left = `${Math.min(zero, end)}%`;
+    bar.style.width = `${Math.abs(end - zero)}%`;
+    track.append(axis, bar);
+    row.append(label, track);
+    list.append(row);
+  });
 }
 
 function render() {
   const list = $("#team-list");
   const expanded = new Set([...list.querySelectorAll("details[open]")].map((item) => item.dataset.key));
   list.replaceChildren();
-  const sorted = [...board.teams].sort((a, b) => {
-    const difference = total(b) - total(a);
-    return difference > 0n ? 1 : difference < 0n ? -1 : a.id - b.id;
-  });
-  let rank = 0;
-  let lastTotal = null;
-  sorted.forEach((team, index) => {
-    const score = total(team);
-    if (lastTotal === null || score !== lastTotal) rank = index + 1;
-    lastTotal = score;
+  const sorted = rankedTeams(board.teams);
+  renderTopFive(sorted);
+  sorted.forEach(({ team, score, rank }) => {
     const card = element("article", null, "team-card");
     const header = element("div", null, "team-header");
     header.append(element("span", `#${rank}`, "rank"));
@@ -78,33 +123,45 @@ function render() {
     title.append(element("h3", team.name), element("small", `Team ${String(team.id).padStart(2, "0")}`));
     header.append(title, element("span", score.toString(), "total"));
     card.append(header);
-    const breakdown = element("div", null, "breakdown");
-    const performance = team.performance.reduce((sum, item) => sum + BigInt(item.score), 0n);
-    [
-      ["Late demerit", team.late], ["Boom", team.boom], ["Quiz", team.quiz],
-      ["Speedy Number", team.speedy], ["Flip Bottle", team.flip], ["Performance", performance.toString()]
-    ].forEach(([label, value]) => {
-      const row = element("div");
-      row.append(element("span", label), element("strong", value));
-      breakdown.append(row);
-    });
-    card.append(breakdown);
-    const details = element("details", null, "details");
-    details.dataset.key = `performance-${team.id}`;
-    details.open = expanded.has(details.dataset.key);
-    details.append(element("summary", "Performance breakdown"));
-    const judges = element("ul");
-    if (!team.performance.length) judges.append(element("li", "No performance scores yet"));
-    team.performance.forEach((item) => judges.append(element("li", `${item.name}: ${item.score}`)));
-    details.append(judges);
-    card.append(details);
+    if (board.committee_id !== null) {
+      const breakdown = element("div", null, "breakdown");
+      const performance = team.performance.reduce((sum, item) => sum + BigInt(item.score), 0n);
+      [
+        ["Late demerit", team.late], ["Boom", team.boom], ["Quiz", team.quiz],
+        ["Speedy Number", team.speedy], ["Flip Bottle", team.flip], ["Performance", performance.toString()]
+      ].forEach(([label, value]) => {
+        const row = element("div");
+        row.append(element("span", label), element("strong", value));
+        breakdown.append(row);
+      });
+      card.append(breakdown);
+      const details = element("details", null, "details");
+      details.dataset.key = `performance-${team.id}`;
+      details.open = expanded.has(details.dataset.key);
+      details.append(element("summary", "Performance breakdown"));
+      const judges = element("ul");
+      if (!team.performance.length) judges.append(element("li", "No performance scores yet"));
+      team.performance.forEach((item) => judges.append(element("li", `${item.name}: ${item.score}`)));
+      details.append(judges);
+      card.append(details);
+    }
     const members = element("details", null, "details");
     members.dataset.key = `members-${team.id}`;
     members.open = expanded.has(members.dataset.key);
     members.append(element("summary", `Team members (${team.members.length})`));
     const names = element("ul");
     if (!team.members.length) names.append(element("li", "No team members imported yet"));
-    team.members.forEach((name) => names.append(element("li", name)));
+    team.members.forEach((member) => {
+      const item = element("li");
+      if (typeof member === "string") {
+        item.textContent = member;
+      } else if (member.is_committee) {
+        item.append(element("mark", `${member.name} (Committee)`, "committee-member"));
+      } else {
+        item.textContent = member.name;
+      }
+      names.append(item);
+    });
     members.append(names);
     card.append(members);
     if (board.committee_id !== null) {
@@ -136,6 +193,7 @@ function showTab(tab) {
   currentTab = tab;
   $("#home-view").hidden = tab !== "home";
   $("#board").hidden = tab !== "rankings";
+  $("#chart-view").hidden = tab !== "chart";
   $("#profile-view").hidden = tab !== "profile";
   document.querySelectorAll("#navigation button").forEach((button) => {
     if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
@@ -147,6 +205,7 @@ function showLanding() {
   $("#login").hidden = false;
   $("#home-view").hidden = true;
   $("#board").hidden = true;
+  $("#chart-view").hidden = true;
   $("#profile-view").hidden = true;
   $("#navigation").hidden = true;
   resetLoginForm();
