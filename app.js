@@ -24,6 +24,7 @@ let teamSearchVersion = 0;
 let avatarMembers = null;
 let avatarMembersError = false;
 let onlineBusy = false;
+let emojiPickerLoad = null;
 const countries = [
   "AMERICA", "CHINA", "JAPAN", "GERMAN", "THAILAND",
   "KOREA", "IRAN", "SPAIN", "RUSIA", "BRAZIL",
@@ -434,7 +435,7 @@ async function loadChat(text = null) {
     const result = await rpc("bco_mobile_chat_query", { p_token: token,
       p_search: $("#chat-search").value.trim(), p_pinned: $("#chat-pinned").getAttribute("aria-pressed") === "true" });
     if (token !== session) return sent;
-    const messages = result.messages;
+    const messages = result.messages.slice(-30);
     $("#chat-input").disabled = !!result.closed;
     $("#chat-form button[type=submit]").disabled = !!result.closed;
     $("#emoji-toggle").disabled = !!result.closed;
@@ -453,11 +454,14 @@ async function loadChat(text = null) {
         info.append(element("strong", item.name), element("time", time.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })));
         const team = item.team_id ? `Team ${String(item.team_id).padStart(2, "0")} - ${item.team_name || "Unnamed"}` : "Team unavailable";
         const meta = element("div", team, "chat-team");
+        meta.append(element("span", `Message #${item.id}`, "message-number"));
         if (item.pinned) meta.append(element("span", "Pinned", "pin-label"));
         bubble.append(info, element("p", item.message));
         bubble.insertBefore(meta, bubble.lastChild);
         if (result.can_pin) {
           const button = element("button", item.pinned ? "Unpin" : "Pin", "pin-button");
+          const pinError = element("span", "", "pin-error");
+          pinError.setAttribute("role", "alert");
           button.type = "button";
           button.setAttribute("aria-label", item.pinned ? "Unpin message" : "Pin message");
           button.addEventListener("click", async () => {
@@ -465,10 +469,10 @@ async function loadChat(text = null) {
             try {
               await rpc("bco_mobile_chat_pin", { p_token: session, p_message_id: item.id, p_pinned: !item.pinned });
               await loadChat();
-            } catch (error) { message(error.message); }
+            } catch (error) { pinError.textContent = error.message; }
             finally { button.disabled = false; }
           });
-          bubble.append(button);
+          bubble.append(button, pinError);
         }
         list.append(bubble);
       }
@@ -580,17 +584,43 @@ $("#chat-pinned").addEventListener("click", (event) => {
   button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
   loadChat();
 });
+function insertChatEmoji(emoji) {
+  const input = $("#chat-input");
+  if (input.disabled || !emoji) return;
+  const start = input.selectionStart;
+  const end = input.selectionEnd;
+  const next = input.value.slice(0, start) + emoji + input.value.slice(end);
+  if (Array.from(next).length > 100) { message("Messages can contain at most 100 characters."); return; }
+  input.setRangeText(emoji, start, end, "end");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+}
+
+async function loadEmojiPicker() {
+  const host = $("#emoji-picker-host");
+  if (host.querySelector("emoji-picker")) return;
+  if (!emojiPickerLoad) emojiPickerLoad = import("https://cdn.jsdelivr.net/npm/emoji-picker-element@1.30.2/+esm");
+  host.textContent = "Loading emoji...";
+  try {
+    await emojiPickerLoad;
+    if (host.querySelector("emoji-picker")) return;
+    const picker = document.createElement("emoji-picker");
+    picker.className = "dark";
+    picker.addEventListener("emoji-click", (event) => insertChatEmoji(event.detail.unicode));
+    host.replaceChildren(picker);
+  } catch {
+    emojiPickerLoad = null;
+    host.textContent = "Emoji picker unavailable. Use the quick emojis above.";
+  }
+}
+
 $("#emoji-toggle").addEventListener("click", (event) => {
   const open = $("#chat-emojis").hidden;
   $("#chat-emojis").hidden = !open;
   event.currentTarget.setAttribute("aria-expanded", String(open));
+  if (open) loadEmojiPicker();
 });
-document.querySelectorAll("#chat-emojis [data-emoji]").forEach((button) => button.addEventListener("click", () => {
-  const input = $("#chat-input");
-  input.setRangeText(button.dataset.emoji, input.selectionStart, input.selectionEnd, "end");
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.focus();
-}));
+document.querySelectorAll("#chat-emojis [data-emoji]").forEach((button) => button.addEventListener("click", () => insertChatEmoji(button.dataset.emoji)));
 $("#chat-input").addEventListener("input", (event) => {
   const characters = Array.from(event.target.value);
   if (characters.length > 100) event.target.value = characters.slice(0, 100).join("");

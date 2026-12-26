@@ -87,10 +87,12 @@
     </section>
     <section id="chat-view" hidden>
       <div class="page-heading"><div><p class="eyebrow">BCO 2026</p><h1>Group Chat</h1></div></div>
+      <p class="chat-retention-note">Chat box will show recent 30 comments only. Older pinned messages remain under Pinned.</p>
       <div class="chat-tools"><label class="sr-only" for="chat-search">Search messages</label><input id="chat-search" type="search" maxlength="100" placeholder="Search messages" autocomplete="off"><button id="chat-pinned" type="button" class="secondary" aria-pressed="false">Pinned</button></div>
       <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
       <div id="chat-emojis" class="chat-emojis" hidden aria-label="Choose an emoji">
         <button type="button" data-emoji="&#128512;" aria-label="Smile">&#128512;</button><button type="button" data-emoji="&#128077;" aria-label="Thumbs up">&#128077;</button><button type="button" data-emoji="&#127881;" aria-label="Celebration">&#127881;</button><button type="button" data-emoji="&#10084;&#65039;" aria-label="Heart">&#10084;&#65039;</button><button type="button" data-emoji="&#128079;" aria-label="Clap">&#128079;</button><button type="button" data-emoji="&#128293;" aria-label="Fire">&#128293;</button>
+        <div id="emoji-picker-host" class="emoji-picker-host"></div>
       </div>
       <form id="chat-form" class="chat-form">
         <label class="sr-only" for="chat-input">Message</label>
