@@ -43,7 +43,7 @@
           </form>
         </div>
         <div class="qr-block">
-          <img src="scoreboard_qr.svg" alt="QR code for the BCO scoreboard" width="200" height="200">
+          <img src="scoreboard_qr.svg" alt="QR code for the BCO scoreboard" width="250" height="250">
           <p>Open the scoreboard on your phone</p>
           <a href="https://yeekunw.github.io/bco-2026-team-building-scoreboard/">Scoreboard link</a>
         </div>
@@ -68,39 +68,35 @@
       <div class="page-heading"><div><p class="eyebrow">THE PEOPLE BEHIND BCO</p><h1>Committee</h1></div></div>
       <ul id="committee-list" class="committee-list"></ul>
     </section>
+    <section id="search-view" hidden>
+      <div class="page-heading"><div><p class="eyebrow">FIND YOUR PEOPLE</p><h1>Search Team</h1></div></div>
+      <label for="member-search">Search teams or members</label>
+      <input id="member-search" type="search" maxlength="100" placeholder="Employee ID, name or team" autocomplete="off">
+      <p class="member-legend"><span class="legend-leader">Leader</span><span class="legend-committee">Committee</span></p>
+      <div id="search-results" class="search-results" aria-live="polite"></div>
+    </section>
     <section id="avatar-view" hidden>
       <div class="page-heading"><div><p class="eyebrow">TEAM IDENTITY</p><h1>Team Avatars</h1></div></div>
-      <div class="avatar-editor">
-        <form id="avatar-form">
-          <label>Team<select name="team" id="avatar-team"></select></label>
-          <div class="avatar-stage"><img id="avatar-preview" alt="Team avatar preview"><span id="avatar-fallback" class="avatar-fallback" hidden></span></div>
-          <fieldset id="avatar-options">
-            <label>Character <input name="look" type="number" min="1" max="30" step="1" value="1" required></label>
-            <label class="avatar-checkbox"><input name="glasses" type="checkbox"> Glasses</label>
-            <fieldset class="avatar-colors"><legend>Background</legend>
-              <label title="Aqua"><input type="radio" name="background" value="b6e3d4" checked><span style="--swatch:#b6e3d4"><span class="sr-only">Aqua</span></span></label>
-              <label title="Gold"><input type="radio" name="background" value="f6d69d"><span style="--swatch:#f6d69d"><span class="sr-only">Gold</span></span></label>
-              <label title="Blue"><input type="radio" name="background" value="c5d6ef"><span style="--swatch:#c5d6ef"><span class="sr-only">Blue</span></span></label>
-              <label title="Coral"><input type="radio" name="background" value="f2bfbd"><span style="--swatch:#f2bfbd"><span class="sr-only">Coral</span></span></label>
-              <label title="Lilac"><input type="radio" name="background" value="d8c8ed"><span style="--swatch:#d8c8ed"><span class="sr-only">Lilac</span></span></label>
-              <label title="Lime"><input type="radio" name="background" value="e2edb7"><span style="--swatch:#e2edb7"><span class="sr-only">Lime</span></span></label>
-            </fieldset>
-            <button type="submit">Save avatar</button>
-          </fieldset>
-          <p id="avatar-permission" class="muted" role="status"></p>
-          <p id="avatar-error" role="alert"></p>
-        </form>
-      </div>
+      <label for="avatar-search">Search avatars</label>
+      <input id="avatar-search" type="search" maxlength="100" placeholder="Country, team number or member name" autocomplete="off">
+      <p id="avatar-legend" class="member-legend"><span class="legend-leader">Leader</span><span class="legend-committee">Committee</span></p>
+      <div id="avatar-directory" class="avatar-directory" aria-live="polite"></div>
     </section>
     <section id="chat-view" hidden>
       <div class="page-heading"><div><p class="eyebrow">BCO 2026</p><h1>Group Chat</h1></div></div>
+      <div class="chat-tools"><label class="sr-only" for="chat-search">Search messages</label><input id="chat-search" type="search" maxlength="100" placeholder="Search messages" autocomplete="off"><button id="chat-pinned" type="button" class="secondary" aria-pressed="false">Pinned</button></div>
       <div id="chat-messages" class="chat-messages" aria-live="polite"></div>
+      <div id="chat-emojis" class="chat-emojis" hidden aria-label="Choose an emoji">
+        <button type="button" data-emoji="&#128512;" aria-label="Smile">&#128512;</button><button type="button" data-emoji="&#128077;" aria-label="Thumbs up">&#128077;</button><button type="button" data-emoji="&#127881;" aria-label="Celebration">&#127881;</button><button type="button" data-emoji="&#10084;&#65039;" aria-label="Heart">&#10084;&#65039;</button><button type="button" data-emoji="&#128079;" aria-label="Clap">&#128079;</button><button type="button" data-emoji="&#128293;" aria-label="Fire">&#128293;</button>
+      </div>
       <form id="chat-form" class="chat-form">
         <label class="sr-only" for="chat-input">Message</label>
-        <input id="chat-input" name="message" maxlength="100" placeholder="Write a message" required>
+        <button id="emoji-toggle" type="button" class="secondary" aria-label="Choose emoji" aria-expanded="false">&#9786;</button>
+        <input id="chat-input" name="message" maxlength="200" placeholder="Write a message" required>
         <button type="submit">Send</button>
       </form>
       <div id="chat-count" class="chat-count">0 / 100</div>
+      <p id="chat-status" class="muted" role="status"></p>
     </section>
   </main>
   <dialog id="edit-dialog">
@@ -125,6 +121,7 @@
     <button type="button" data-tab="board"><span aria-hidden="true">&#9638;</span>Team Score</button>
     <button type="button" data-tab="chart"><span aria-hidden="true">&#9733;</span>Top 5</button>
     <button type="button" data-tab="committee"><span aria-hidden="true">&#9673;</span>Committee List</button>
+    <button type="button" data-tab="search"><span aria-hidden="true">&#9906;</span>Search Team</button>
     <button type="button" data-tab="avatar"><span aria-hidden="true">&#9787;</span>Avatars</button>
     <button type="button" data-tab="chat"><span aria-hidden="true">&#9993;</span>Chat</button>
     <button type="button" id="nav-switch"><span aria-hidden="true">&#8644;</span>Switch Login</button>

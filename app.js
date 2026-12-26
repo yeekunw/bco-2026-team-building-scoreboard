@@ -17,10 +17,17 @@ let editing = null;
 let refreshing = false;
 let chatBusy = false;
 let chatIds = "";
-let avatarGenerator = null;
-let avatarLibraryFailed = false;
-const avatarCache = new Map();
-const avatarColors = ["b6e3d4", "f6d69d", "c5d6ef", "f2bfbd", "d8c8ed", "e2edb7"];
+let chatPending = false;
+let searchTimer = null;
+let chatTimer = null;
+let teamSearchVersion = 0;
+let avatarMembers = null;
+let avatarMembersError = false;
+const countries = [
+  "AMERICA", "CHINA", "JAPAN", "GERMAN", "THAILAND",
+  "KOREA", "IRAN", "SPAIN", "RUSIA", "BRAZIL",
+  "ENGLAND", "VIETNAM", "TAIWAN", "ITALY", "INDIA"
+];
 
 function message(text) { $("#notice").textContent = text; }
 function element(tag, text, className) {
@@ -69,17 +76,17 @@ function showLanding() {
   $("#login").hidden = false;
   $("#identity").hidden = true;
   $("#navigation").hidden = true;
-  ["board", "chart-view", "committee-view", "avatar-view", "chat-view"].forEach((id) => { document.getElementById(id).hidden = true; });
+  ["board", "chart-view", "committee-view", "search-view", "avatar-view", "chat-view"].forEach((id) => { document.getElementById(id).hidden = true; });
   $("#login-form").hidden = true;
   document.querySelectorAll("[data-role]").forEach((button) => button.setAttribute("aria-pressed", "false"));
 }
 
 function showTab(tab) {
   if (!board) return;
-  const allowed = board.role === "guest" ? ["board", "chart", "committee", "avatar"] : ["board", "chart", "committee", "avatar", "chat"];
+  const allowed = board.role === "guest" ? ["board", "chart", "committee", "avatar"] : ["board", "chart", "committee", "search", "avatar", "chat"];
   const previousTab = currentTab;
   currentTab = allowed.includes(tab) ? tab : "board";
-  for (const [name, id] of [["board", "board"], ["chart", "chart-view"], ["committee", "committee-view"], ["avatar", "avatar-view"], ["chat", "chat-view"]]) {
+  for (const [name, id] of [["board", "board"], ["chart", "chart-view"], ["committee", "committee-view"], ["search", "search-view"], ["avatar", "avatar-view"], ["chat", "chat-view"]]) {
     document.getElementById(id).hidden = currentTab !== name;
   }
   document.querySelectorAll("#navigation [data-tab]").forEach((button) => {
@@ -87,90 +94,112 @@ function showTab(tab) {
     if (button.dataset.tab === currentTab) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
-  if (currentTab === "avatar" && previousTab !== "avatar") populateAvatarTeams();
+  if (currentTab === "avatar" && previousTab !== "avatar") loadAvatarDirectory();
+  if (currentTab === "search" && previousTab !== "search") searchTeams();
   if (currentTab === "chat") loadChat();
 }
 
-function appearanceFor(team) {
-  const value = team.avatar || {};
-  return {
-    look: Number.isInteger(value.look) && value.look >= 1 && value.look <= 30 ? value.look : team.id,
-    glasses: value.glasses === true,
-    background: avatarColors.includes(value.background) ? value.background : "c5d6ef"
-  };
-}
-
-function avatarUri(appearance) {
-  if (!avatarGenerator) return null;
-  const key = JSON.stringify(appearance);
-  if (!avatarCache.has(key)) avatarCache.set(key, avatarGenerator(appearance));
-  return avatarCache.get(key);
+async function searchTeams() {
+  if (!session || !board || board.role === "guest") return;
+  const version = ++teamSearchVersion;
+  const token = session;
+  try {
+    const teams = await rpc("bco_mobile_team_search", { p_token: token, p_search: $("#member-search").value.trim() });
+    if (version !== teamSearchVersion || token !== session) return;
+    const list = $("#search-results");
+    list.replaceChildren();
+    for (const team of teams) {
+      const section = element("section", null, "search-team");
+      const header = element("div", null, "search-team-heading");
+      header.append(element("h2", team.name), element("span", `Team ${String(team.id).padStart(2, "0")}`));
+      const members = element("ul", null, "search-members");
+      for (const member of team.members) {
+        const row = element("li");
+        row.append(memberLabel(member), element("span", member.employee_id));
+        members.append(row);
+      }
+      if (!team.members.length) members.append(element("li", "No active members."));
+      section.append(header, members);
+      list.append(section);
+    }
+    if (!teams.length) list.append(element("p", "No matching teams found.", "muted"));
+  } catch (error) { if (version === teamSearchVersion && token === session) message(error.message); }
 }
 
 function avatarBadge(team, className = "team-avatar") {
   const badge = element("div", null, className);
   badge.setAttribute("aria-hidden", "true");
-  const fallback = element("span", String(team.id).padStart(2, "0"));
-  badge.append(fallback);
-  const uri = avatarUri(appearanceFor(team));
-  if (uri) {
-    const image = element("img");
-    image.alt = "";
-    image.onload = () => { fallback.hidden = true; };
-    image.onerror = () => { image.hidden = true; fallback.hidden = false; };
-    image.src = uri;
-    badge.append(image);
+  const index = countries.indexOf(team.name.trim().toUpperCase());
+  if (index < 0) badge.append(element("span", String(team.id).padStart(2, "0")));
+  else {
+    badge.classList.add("country-art");
+    badge.style.backgroundPosition = `${(index % 5) * 25}% ${Math.floor(index / 5) * 46.545}%`;
   }
   return badge;
 }
 
-function populateAvatarTeams() {
-  const select = $("#avatar-team");
-  const previous = select.value;
-  select.replaceChildren();
-  for (const team of [...board.teams].sort((first, second) => first.id - second.id)) {
-    const option = element("option", `Team ${String(team.id).padStart(2, "0")} - ${team.name}`);
-    option.value = String(team.id);
-    select.append(option);
-  }
-  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
-  else {
-    const editable = board.teams.find((team) => team.can_edit_avatar);
-    if (editable) select.value = String(editable.id);
-  }
-  loadAvatarSelection();
+function memberLabel(member) {
+  const wrapper = element("span", null, "member-label");
+  const name = element("strong", member.name, "member-name");
+  if (member.is_leader) name.classList.add("member-leader");
+  else if (member.is_committee) name.classList.add("member-committee");
+  wrapper.append(name);
+  if (member.is_leader) wrapper.append(element("span", "Leader", "member-role role-leader"));
+  if (member.is_committee) wrapper.append(element("span", "Committee", "member-role role-committee"));
+  return wrapper;
 }
 
-function loadAvatarSelection() {
-  const form = $("#avatar-form");
-  const team = board?.teams.find((item) => String(item.id) === form.elements.team.value);
-  const editable = !!team?.can_edit_avatar;
-  $("#avatar-options").disabled = !editable;
-  $("#avatar-permission").textContent = team ? (editable ? "" : "Only this team's selected leader or a committee member can edit its avatar.") : "No teams available.";
-  $("#avatar-error").textContent = "";
-  if (!team) return;
-  const appearance = appearanceFor(team);
-  form.elements.look.value = String(appearance.look);
-  form.elements.glasses.checked = appearance.glasses;
-  form.elements.background.value = appearance.background;
-  updateAvatarPreview();
+function renderAvatarDirectory() {
+  const list = $("#avatar-directory");
+  list.replaceChildren();
+  $("#avatar-legend").hidden = board.role === "guest";
+  const search = $("#avatar-search").value.trim().toLowerCase();
+  const teams = [...board.teams].sort((first, second) => first.id - second.id).filter((team) => {
+    const number = String(team.id).padStart(2, "0");
+    return `${team.name} team ${number} team ${team.id}`.toLowerCase().includes(search)
+      || (board.role !== "guest" && (avatarMembers?.get(team.id) || []).some((person) => person.name.toLowerCase().includes(search)));
+  });
+  if (!teams.length) {
+    const loading = board.role !== "guest" && !avatarMembers && !avatarMembersError;
+    list.append(element("p", loading ? "Loading members..." : "No matching teams found.", "muted"));
+  }
+  for (const team of teams) {
+    const card = element("article", null, "avatar-card");
+    const portrait = avatarBadge(team, "country-portrait");
+    const title = element("div", null, "avatar-card-title");
+    title.append(element("small", `TEAM ${String(team.id).padStart(2, "0")}`), element("h2", team.name));
+    card.append(portrait, title);
+    if (board.role !== "guest") {
+      const members = element("ul", null, "avatar-members");
+      const people = avatarMembers?.get(team.id);
+      if (!people) members.append(element("li", avatarMembersError ? "Members unavailable." : "Loading members...", "muted"));
+      else if (!people.length) members.append(element("li", "No active members.", "muted"));
+      else for (const person of people) {
+        const row = element("li");
+        row.append(memberLabel(person));
+        members.append(row);
+      }
+      card.append(members);
+    }
+    list.append(card);
+  }
 }
 
-function updateAvatarPreview() {
-  const form = $("#avatar-form");
-  const team = board?.teams.find((item) => String(item.id) === form.elements.team.value);
-  if (!team) return;
-  const look = Number(form.elements.look.value);
-  if (!Number.isInteger(look) || look < 1 || look > 30) return;
-  const appearance = { look, glasses: form.elements.glasses.checked, background: form.elements.background.value };
-  const uri = avatarUri(appearance);
-  const image = $("#avatar-preview");
-  const fallback = $("#avatar-fallback");
-  fallback.textContent = `Team ${String(team.id).padStart(2, "0")}`;
-  fallback.hidden = !!uri;
-  image.hidden = !uri;
-  if (uri) image.src = uri;
-  if (avatarLibraryFailed) $("#avatar-error").textContent = "Avatar images could not load. Check your internet connection.";
+async function loadAvatarDirectory() {
+  if (!board || !session) return;
+  avatarMembers = null;
+  avatarMembersError = false;
+  renderAvatarDirectory();
+  if (board.role === "guest") return;
+  const token = session;
+  try {
+    const teams = await rpc("bco_mobile_avatar_directory", { p_token: token });
+    if (token !== session || !board) return;
+    avatarMembers = new Map(teams.map((team) => [team.id, team.members]));
+    if (currentTab === "avatar") renderAvatarDirectory();
+  } catch (error) {
+    if (token === session && board) { avatarMembersError = true; message(error.message); if (currentTab === "avatar") renderAvatarDirectory(); }
+  }
 }
 
 function renderTeams() {
@@ -279,6 +308,7 @@ function render() {
   renderTeams();
   renderTopFive(ranked);
   renderCommittee();
+  if (currentTab === "avatar") renderAvatarDirectory();
 }
 
 async function refresh() {
@@ -303,11 +333,27 @@ async function refresh() {
 }
 
 async function loadChat(text = null) {
-  if (!session || chatBusy || !board || board.role === "guest") return false;
+  if (!session || !board || board.role === "guest") return false;
+  if (chatBusy) { if (text === null) chatPending = true; return false; }
   chatBusy = true;
+  let sent = false;
+  const token = session;
   try {
-    const messages = await rpc("bco_mobile_chat", { p_token: session, p_message: text });
-    const ids = messages.map((item) => item.id).join(",");
+    if (text !== null) {
+      await rpc("bco_mobile_chat", { p_token: token, p_message: text });
+      sent = true;
+    }
+    if (token !== session) return sent;
+    const result = await rpc("bco_mobile_chat_query", { p_token: token,
+      p_search: $("#chat-search").value.trim(), p_pinned: $("#chat-pinned").getAttribute("aria-pressed") === "true" });
+    if (token !== session) return sent;
+    const messages = result.messages;
+    $("#chat-input").disabled = !!result.closed;
+    $("#chat-form button[type=submit]").disabled = !!result.closed;
+    $("#emoji-toggle").disabled = !!result.closed;
+    if (result.closed) { $("#chat-emojis").hidden = true; $("#emoji-toggle").setAttribute("aria-expanded", "false"); }
+    $("#chat-status").textContent = result.closed ? "Chat is closed for new messages." : "";
+    const ids = JSON.stringify([messages, result.can_pin]);
     if (ids !== chatIds) {
       chatIds = ids;
       const list = $("#chat-messages");
@@ -318,14 +364,36 @@ async function loadChat(text = null) {
         const info = element("div", null, "chat-info");
         const time = new Date(item.created_at);
         info.append(element("strong", item.name), element("time", time.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })));
+        const team = item.team_id ? `Team ${String(item.team_id).padStart(2, "0")} - ${item.team_name || "Unnamed"}` : "Team unavailable";
+        const meta = element("div", team, "chat-team");
+        if (item.pinned) meta.append(element("span", "Pinned", "pin-label"));
         bubble.append(info, element("p", item.message));
+        bubble.insertBefore(meta, bubble.lastChild);
+        if (result.can_pin) {
+          const button = element("button", item.pinned ? "Unpin" : "Pin", "pin-button");
+          button.type = "button";
+          button.setAttribute("aria-label", item.pinned ? "Unpin message" : "Pin message");
+          button.addEventListener("click", async () => {
+            button.disabled = true;
+            try {
+              await rpc("bco_mobile_chat_pin", { p_token: session, p_message_id: item.id, p_pinned: !item.pinned });
+              await loadChat();
+            } catch (error) { message(error.message); }
+            finally { button.disabled = false; }
+          });
+          bubble.append(button);
+        }
         list.append(bubble);
       }
+      if (!messages.length) list.append(element("p", "No messages found.", "muted"));
       if (nearBottom || text !== null) list.scrollTop = list.scrollHeight;
     }
     return true;
-  } catch (error) { message(error.message); return false; }
-  finally { chatBusy = false; }
+  } catch (error) { if (token === session) message(error.message); return sent; }
+  finally {
+    chatBusy = false;
+    if (chatPending && currentTab === "chat") { chatPending = false; queueMicrotask(() => loadChat()); }
+  }
 }
 
 function openEditor(team, countries) {
@@ -405,37 +473,46 @@ $("#login-form").addEventListener("submit", async (event) => {
 document.querySelectorAll("#navigation [data-tab]").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));
 $("#nav-switch").addEventListener("click", () => $("#signout").click());
 $("#team-search").addEventListener("input", () => { if (board) renderTeams(); });
-$("#avatar-team").addEventListener("change", loadAvatarSelection);
-$("#avatar-options").addEventListener("input", updateAvatarPreview);
-$("#avatar-options").addEventListener("change", updateAvatarPreview);
-$("#avatar-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const team = board?.teams.find((item) => String(item.id) === form.elements.team.value);
-  if (!team?.can_edit_avatar) return;
-  const button = form.querySelector('button[type="submit"]');
-  button.disabled = true;
-  try {
-    const appearance = { look: Number(form.elements.look.value), glasses: form.elements.glasses.checked, background: form.elements.background.value };
-    const result = await rpc("bco_mobile_avatar_save", { p_token: session, p_team: team.id, p_appearance: appearance });
-    if (result?.error) throw new Error(result.error);
-    team.avatar = appearance;
-    render();
-    $("#avatar-error").textContent = "";
-    $("#avatar-permission").textContent = "Avatar saved.";
-  } catch (error) { $("#avatar-error").textContent = error.message; }
-  finally { button.disabled = false; }
+$("#avatar-search").addEventListener("input", () => { if (board) renderAvatarDirectory(); });
+$("#member-search").addEventListener("input", () => {
+  teamSearchVersion++;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(searchTeams, 250);
 });
-$("#chat-input").addEventListener("input", (event) => { $("#chat-count").textContent = `${event.target.value.length} / 100`; });
+$("#chat-search").addEventListener("input", () => {
+  clearTimeout(chatTimer);
+  chatTimer = setTimeout(() => loadChat(), 250);
+});
+$("#chat-pinned").addEventListener("click", (event) => {
+  const button = event.currentTarget;
+  button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
+  loadChat();
+});
+$("#emoji-toggle").addEventListener("click", (event) => {
+  const open = $("#chat-emojis").hidden;
+  $("#chat-emojis").hidden = !open;
+  event.currentTarget.setAttribute("aria-expanded", String(open));
+});
+document.querySelectorAll("#chat-emojis [data-emoji]").forEach((button) => button.addEventListener("click", () => {
+  const input = $("#chat-input");
+  input.setRangeText(button.dataset.emoji, input.selectionStart, input.selectionEnd, "end");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.focus();
+}));
+$("#chat-input").addEventListener("input", (event) => {
+  const characters = Array.from(event.target.value);
+  if (characters.length > 100) event.target.value = characters.slice(0, 100).join("");
+  $("#chat-count").textContent = `${Math.min(characters.length, 100)} / 100`;
+});
 $("#chat-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const input = $("#chat-input");
   const text = input.value.trim();
   if (!text) return;
-  const button = event.currentTarget.querySelector("button");
+  const button = event.currentTarget.querySelector('button[type="submit"]');
   button.disabled = true;
   if (await loadChat(text)) { input.value = ""; $("#chat-count").textContent = "0 / 100"; message(""); }
-  button.disabled = false;
+  button.disabled = input.disabled;
 });
 $("#cancel-edit").addEventListener("click", () => $("#edit-dialog").close());
 $("#edit-form").addEventListener("submit", async (event) => {
@@ -463,9 +540,24 @@ $("#signout").addEventListener("click", async () => {
   sessionStorage.removeItem(sessionKey);
   session = null;
   board = null;
+  avatarMembers = null;
+  avatarMembersError = false;
   currentTab = "board";
   chatIds = "";
+  teamSearchVersion++;
+  clearTimeout(searchTimer);
+  clearTimeout(chatTimer);
   $("#chat-messages").replaceChildren();
+  $("#chat-input").value = "";
+  $("#chat-count").textContent = "0 / 100";
+  $("#chat-emojis").hidden = true;
+  $("#emoji-toggle").setAttribute("aria-expanded", "false");
+  $("#search-results").replaceChildren();
+  $("#avatar-directory").replaceChildren();
+  $("#member-search").value = "";
+  $("#avatar-search").value = "";
+  $("#chat-search").value = "";
+  $("#chat-pinned").setAttribute("aria-pressed", "false");
   $("#team-search").value = "";
   showLanding();
   message("");
@@ -474,20 +566,4 @@ $("#signout").addEventListener("click", async () => {
 setInterval(() => { if (!document.hidden) refresh(); }, 15000);
 setInterval(() => { if (!document.hidden && currentTab === "chat") loadChat(); }, 4000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-Promise.all([
-  import("https://esm.sh/@dicebear/core@9.2.4"),
-  import("https://esm.sh/@dicebear/notionists@9.2.4")
-]).then(([core, style]) => {
-  avatarGenerator = (appearance) => core.createAvatar(style, {
-    seed: `bco-look-${appearance.look}`,
-    backgroundColor: [appearance.background],
-    glassesProbability: appearance.glasses ? 100 : 0
-  }).toDataUri();
-  if (board) { render(); if (currentTab === "avatar") updateAvatarPreview(); }
-}).catch(() => {
-  avatarGenerator = null;
-  avatarCache.clear();
-  avatarLibraryFailed = true;
-  if (board && currentTab === "avatar") updateAvatarPreview();
-});
 if (session) refresh();
