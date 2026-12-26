@@ -161,7 +161,8 @@ function avatarBadge(team, className = "team-avatar") {
   if (index < 0) badge.append(element("span", String(team.id).padStart(2, "0")));
   else {
     badge.classList.add("country-art");
-    badge.style.backgroundPosition = `${(index % 5) * 25}% ${Math.floor(index / 5) * 46.545}%`;
+    const rowPositions = ["0%", "44.444%", "87.76%"];
+    badge.style.backgroundPosition = `${(index % 5) * 25}% ${rowPositions[Math.floor(index / 5)]}`;
   }
   return badge;
 }
@@ -181,7 +182,6 @@ function renderAvatarDirectory() {
   const list = $("#avatar-directory");
   const expanded = new Set([...list.querySelectorAll("details[open]")].map((item) => item.dataset.country));
   list.replaceChildren();
-  $("#avatar-legend").hidden = board.role === "guest";
   const search = $("#avatar-search").value.trim().toLowerCase();
   const gallery = countries.map((name) => ({
     name, team: board.teams.find((team) => team.name.trim().toUpperCase() === name)
