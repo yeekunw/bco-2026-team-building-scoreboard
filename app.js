@@ -314,8 +314,8 @@ function rankedTeams() {
 function renderPodium(ranked) {
   const podium = $("#podium");
   podium.replaceChildren();
-  const leaders = ranked.filter(({ rank }) => rank <= 3);
-  podium.classList.toggle("podium-many", leaders.length > 3);
+  const leaders = ranked.slice(0, 3);
+  podium.classList.remove("podium-many");
   leaders.forEach(({ team, rank }, index) => {
     const item = element("li", null, `podium-team podium-position-${index + 1}`);
     const badge = avatarBadge(team, "podium-badge");
