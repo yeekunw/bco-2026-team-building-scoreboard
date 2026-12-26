@@ -2,7 +2,7 @@
 
 A mobile-friendly scoreboard for the BCO Team Building event.
 
-- Follow team scores and the top five teams.
+- Follow team scores and the full team ranking.
 - View country avatars and the committee directory.
 - Members can find their team and participate in group chat.
 - Committee members can update scores, team countries and leaders.

@@ -14,7 +14,7 @@
   <header class="app-header">
     <div class="wrap header-content">
       <a class="brand" href="./"><span class="brand-mark">BCO</span><span>TEAM BUILDING <b>2026</b></span></a>
-      <div id="identity" hidden><span id="identity-name"></span><button id="signout" type="button" class="text-button">Switch login</button></div>
+      <div id="identity" hidden><span id="online-count" class="online-count" aria-live="polite">Online: --</span><span id="identity-name"></span><button id="signout" type="button" class="text-button">Switch login</button></div>
     </div>
   </header>
   <main class="wrap">
@@ -37,7 +37,7 @@
           <form id="login-form" hidden>
             <h3 id="login-title"></h3>
             <label id="employee-label">Employee ID<input name="employee" autocomplete="username" maxlength="50"></label>
-            <label id="display-label">Display name<input name="display" maxlength="40" autocomplete="nickname"></label>
+            <label id="display-label">Display name<input name="display" maxlength="20" autocomplete="nickname"></label>
             <div id="pin-label"><label for="login-pin">PIN</label><div class="pin-entry"><input id="login-pin" name="pin" type="password" maxlength="100" autocomplete="current-password"><button id="toggle-pin" type="button" class="secondary" aria-pressed="false" aria-label="Show PIN">Show</button></div></div>
             <div class="actions"><button type="submit">Sign in</button><button type="button" id="change-login" class="secondary">Change login</button></div>
           </form>
@@ -51,18 +51,18 @@
       <img class="event-poster" src="event-poster.png" alt="Lunch at Thong Ne Thae, Batu Kawan, Sunday 27 December 2026, 9 AM to 3 PM" width="432" height="535">
     </section>
     <section id="board" hidden>
-      <div class="page-heading"><div><p class="eyebrow">BCO 2026</p><h1>Team Score</h1></div><span id="role" class="role-tag"></span></div>
+      <div class="page-heading"><div><p class="eyebrow">BCO 2026</p><h1>Team Score</h1></div></div>
       <label class="search-label" for="team-search">Search teams</label>
       <input id="team-search" type="search" placeholder="Search by team number or name" autocomplete="off">
-      <section class="podium-section" aria-labelledby="podium-title">
-        <h2 id="podium-title">Leading teams</h2>
-        <ol id="podium" class="podium" aria-label="Top three teams"></ol>
-      </section>
       <div id="team-list" class="team-list"></div>
     </section>
     <section id="chart-view" hidden>
-      <div class="page-heading"><div><p class="eyebrow">THE LEADERBOARD</p><h1>Top 5</h1></div></div>
-      <ol id="top-five-chart" class="chart-list" aria-label="Top five teams and scores"></ol>
+      <div class="page-heading"><div><p class="eyebrow">THE LEADERBOARD</p><h1>Team Rank</h1></div></div>
+      <section class="podium-section" aria-labelledby="podium-title">
+        <h2 id="podium-title">Leading teams</h2>
+        <ol id="podium" class="podium" aria-label="Teams ranked in the top three places"></ol>
+      </section>
+      <ol id="top-five-chart" class="chart-list" aria-label="All team ranks and scores"></ol>
     </section>
     <section id="committee-view" hidden>
       <div class="page-heading"><div><p class="eyebrow">THE PEOPLE BEHIND BCO</p><h1>Committee</h1></div></div>
@@ -72,8 +72,12 @@
       <div class="page-heading"><div><p class="eyebrow">FIND YOUR PEOPLE</p><h1>Search Team</h1></div></div>
       <label for="member-search">Search teams or members</label>
       <input id="member-search" type="search" maxlength="100" placeholder="Employee ID, name or team" autocomplete="off">
-      <p class="member-legend"><span class="legend-leader">Leader</span><span class="legend-committee">Committee</span></p>
       <div id="search-results" class="search-results" aria-live="polite"></div>
+    </section>
+    <section id="online-view" hidden>
+      <div class="page-heading"><div><p class="eyebrow">LIVE ACTIVITY</p><h1>Online Users</h1></div></div>
+      <p class="muted">Committee members are also counted in their teams.</p>
+      <div id="online-results" class="online-results" aria-live="polite"></div>
     </section>
     <section id="avatar-view" hidden>
       <div class="page-heading"><div><p class="eyebrow">TEAM IDENTITY</p><h1>Team Avatars</h1></div></div>
@@ -119,9 +123,10 @@
   </dialog>
   <nav id="navigation" class="bottom-nav" aria-label="Main navigation" hidden>
     <button type="button" data-tab="board"><span aria-hidden="true">&#9638;</span>Team Score</button>
-    <button type="button" data-tab="chart"><span aria-hidden="true">&#9733;</span>Top 5</button>
+    <button type="button" data-tab="chart"><span aria-hidden="true">&#9733;</span>Team Rank</button>
     <button type="button" data-tab="committee"><span aria-hidden="true">&#9673;</span>Committee List</button>
     <button type="button" data-tab="search"><span aria-hidden="true">&#9906;</span>Search Team</button>
+    <button type="button" data-tab="online"><span aria-hidden="true">&#9679;</span>Online</button>
     <button type="button" data-tab="avatar"><span aria-hidden="true">&#9787;</span>Avatars</button>
     <button type="button" data-tab="chat"><span aria-hidden="true">&#9993;</span>Chat</button>
     <button type="button" id="nav-switch"><span aria-hidden="true">&#8644;</span>Switch Login</button>

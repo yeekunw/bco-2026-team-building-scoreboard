@@ -23,6 +23,7 @@ let chatTimer = null;
 let teamSearchVersion = 0;
 let avatarMembers = null;
 let avatarMembersError = false;
+let onlineBusy = false;
 const countries = [
   "AMERICA", "CHINA", "JAPAN", "GERMAN", "THAILAND",
   "KOREA", "IRAN", "SPAIN", "RUSIA", "BRAZIL",
@@ -76,17 +77,17 @@ function showLanding() {
   $("#login").hidden = false;
   $("#identity").hidden = true;
   $("#navigation").hidden = true;
-  ["board", "chart-view", "committee-view", "search-view", "avatar-view", "chat-view"].forEach((id) => { document.getElementById(id).hidden = true; });
+  ["board", "chart-view", "committee-view", "search-view", "online-view", "avatar-view", "chat-view"].forEach((id) => { document.getElementById(id).hidden = true; });
   $("#login-form").hidden = true;
   document.querySelectorAll("[data-role]").forEach((button) => button.setAttribute("aria-pressed", "false"));
 }
 
 function showTab(tab) {
   if (!board) return;
-  const allowed = board.role === "guest" ? ["board", "chart", "committee", "avatar"] : ["board", "chart", "committee", "search", "avatar", "chat"];
+  const allowed = board.role === "guest" ? ["board", "chart", "committee", "avatar"] : ["board", "chart", "committee", "search", "online", "avatar", "chat"];
   const previousTab = currentTab;
   currentTab = allowed.includes(tab) ? tab : "board";
-  for (const [name, id] of [["board", "board"], ["chart", "chart-view"], ["committee", "committee-view"], ["search", "search-view"], ["avatar", "avatar-view"], ["chat", "chat-view"]]) {
+  for (const [name, id] of [["board", "board"], ["chart", "chart-view"], ["committee", "committee-view"], ["search", "search-view"], ["online", "online-view"], ["avatar", "avatar-view"], ["chat", "chat-view"]]) {
     document.getElementById(id).hidden = currentTab !== name;
   }
   document.querySelectorAll("#navigation [data-tab]").forEach((button) => {
@@ -96,6 +97,7 @@ function showTab(tab) {
   });
   if (currentTab === "avatar" && previousTab !== "avatar") loadAvatarDirectory();
   if (currentTab === "search" && previousTab !== "search") searchTeams();
+  if (currentTab === "online" && previousTab !== "online") loadOnline();
   if (currentTab === "chat") loadChat();
 }
 
@@ -111,15 +113,41 @@ async function searchTeams() {
     for (const team of teams) {
       const section = element("section", null, "search-team");
       const header = element("div", null, "search-team-heading");
-      header.append(element("h2", team.name), element("span", `Team ${String(team.id).padStart(2, "0")}`));
-      const members = element("ul", null, "search-members");
+      const heading = element("div", null, "search-team-title");
+      if (countries.includes(team.name.trim().toUpperCase())) heading.append(avatarBadge(team));
+      heading.append(element("h2", team.name));
+      header.append(heading, element("span", `Team ${String(team.id).padStart(2, "0")}`));
+      const table = element("table", null, "search-members");
+      const tableHead = element("thead");
+      const headerRow = element("tr");
+      for (const label of ["Name", "Display name", "Department", "Employee ID"]) {
+        const cell = element("th", label);
+        cell.scope = "col";
+        headerRow.append(cell);
+      }
+      tableHead.append(headerRow);
+      const members = element("tbody");
       for (const member of team.members) {
-        const row = element("li");
-        row.append(memberLabel(member), element("span", member.employee_id));
+        const row = element("tr");
+        const name = element("strong", member.name, "member-name");
+        if (member.is_leader) name.classList.add("member-leader");
+        if (member.is_committee) name.classList.add("member-committee");
+        const nameCell = element("td");
+        nameCell.append(name);
+        const employeeId = board.role === "committee" || member.is_self === true ? member.employee_id : null;
+        row.append(nameCell, element("td", member.display_name || "--"),
+          element("td", member.department || "--"), element("td", employeeId || "--"));
         members.append(row);
       }
-      if (!team.members.length) members.append(element("li", "No active members."));
-      section.append(header, members);
+      if (!team.members.length) {
+        const row = element("tr");
+        const cell = element("td", "No active members.");
+        cell.colSpan = 4;
+        row.append(cell);
+        members.append(row);
+      }
+      table.append(tableHead, members);
+      section.append(header, table);
       list.append(section);
     }
     if (!teams.length) list.append(element("p", "No matching teams found.", "muted"));
@@ -151,27 +179,35 @@ function memberLabel(member) {
 
 function renderAvatarDirectory() {
   const list = $("#avatar-directory");
+  const expanded = new Set([...list.querySelectorAll("details[open]")].map((item) => item.dataset.country));
   list.replaceChildren();
   $("#avatar-legend").hidden = board.role === "guest";
   const search = $("#avatar-search").value.trim().toLowerCase();
-  const teams = [...board.teams].sort((first, second) => first.id - second.id).filter((team) => {
-    const number = String(team.id).padStart(2, "0");
-    return `${team.name} team ${number} team ${team.id}`.toLowerCase().includes(search)
-      || (board.role !== "guest" && (avatarMembers?.get(team.id) || []).some((person) => person.name.toLowerCase().includes(search)));
+  const gallery = countries.map((name) => ({
+    name, team: board.teams.find((team) => team.name.trim().toUpperCase() === name)
+  })).filter(({ name, team }) => {
+    const teamText = team ? `team ${String(team.id).padStart(2, "0")} team ${team.id}` : "";
+    return `${name} ${teamText}`.toLowerCase().includes(search)
+      || (team && board.role !== "guest" && (avatarMembers?.get(team.id) || []).some((person) => person.name.toLowerCase().includes(search)));
   });
-  if (!teams.length) {
+  if (!gallery.length) {
     const loading = board.role !== "guest" && !avatarMembers && !avatarMembersError;
     list.append(element("p", loading ? "Loading members..." : "No matching teams found.", "muted"));
   }
-  for (const team of teams) {
+  for (const { name, team } of gallery) {
     const card = element("article", null, "avatar-card");
-    const portrait = avatarBadge(team, "country-portrait");
+    const portrait = avatarBadge({ name, id: team?.id || 0 }, "country-portrait");
     const title = element("div", null, "avatar-card-title");
-    title.append(element("small", `TEAM ${String(team.id).padStart(2, "0")}`), element("h2", team.name));
+    title.append(element("h2", name));
+    if (team) title.append(element("small", `TEAM ${String(team.id).padStart(2, "0")}`));
     card.append(portrait, title);
-    if (board.role !== "guest") {
+    if (team && board.role !== "guest") {
+      const details = element("details", null, "avatar-member-details");
+      details.dataset.country = name;
+      details.open = expanded.has(name);
       const members = element("ul", null, "avatar-members");
       const people = avatarMembers?.get(team.id);
+      details.append(element("summary", people ? `Team members (${people.length})` : "Team members"));
       if (!people) members.append(element("li", avatarMembersError ? "Members unavailable." : "Loading members...", "muted"));
       else if (!people.length) members.append(element("li", "No active members.", "muted"));
       else for (const person of people) {
@@ -179,7 +215,8 @@ function renderAvatarDirectory() {
         row.append(memberLabel(person));
         members.append(row);
       }
-      card.append(members);
+      details.append(members);
+      card.append(details);
     }
     list.append(card);
   }
@@ -260,7 +297,9 @@ function rankedTeams() {
 function renderPodium(ranked) {
   const podium = $("#podium");
   podium.replaceChildren();
-  ranked.slice(0, 3).forEach(({ team, rank }, index) => {
+  const leaders = ranked.filter(({ rank }) => rank <= 3);
+  podium.classList.toggle("podium-many", leaders.length > 3);
+  leaders.forEach(({ team, rank }, index) => {
     const item = element("li", null, `podium-team podium-position-${index + 1}`);
     const badge = avatarBadge(team, "podium-badge");
     const details = element("div", null, "podium-details");
@@ -277,7 +316,7 @@ function renderPodium(ranked) {
 function renderTopFive(ranked) {
   const list = $("#top-five-chart");
   list.replaceChildren();
-  ranked.slice(0, 5).forEach(({ team, rank }) => {
+  ranked.forEach(({ team, rank }) => {
     const row = element("li", null, "top-row");
     const title = element("div", null, "top-name");
     title.append(element("strong", team.name), element("small", `Team ${String(team.id).padStart(2, "0")}`));
@@ -302,7 +341,6 @@ function renderCommittee() {
 
 function render() {
   $("#identity-name").textContent = board.display_name;
-  $("#role").textContent = { guest: "Guest", member: "AR Member", committee: "Committee" }[board.role];
   const ranked = rankedTeams();
   renderPodium(ranked);
   renderTeams();
@@ -311,17 +349,66 @@ function render() {
   if (currentTab === "avatar") renderAvatarDirectory();
 }
 
+function onlineGroup(title, people, key, expanded, guest = false) {
+  const details = element("details", null, "online-group");
+  details.dataset.key = key;
+  details.open = expanded.has(key);
+  const summary = element("summary");
+  summary.append(element("strong", title), element("span", String(people.length), "online-group-count"));
+  const list = element("ul", null, "online-list");
+  for (const person of people) {
+    const row = element("li");
+    if (!guest) row.append(element("strong", person.name || "--"));
+    row.append(element("span", person.display_name || "--"));
+    list.append(row);
+  }
+  if (!people.length) list.append(element("li", "No users online.", "muted"));
+  details.append(summary, list);
+  return details;
+}
+
+async function loadOnline() {
+  if (!session || !board || board.role === "guest" || onlineBusy) return;
+  onlineBusy = true;
+  const token = session;
+  try {
+    const result = await rpc("bco_mobile_online", { p_token: token });
+    if (token !== session || currentTab !== "online") return;
+    const list = $("#online-results");
+    const expanded = new Set([...list.querySelectorAll("details[open]")].map((item) => item.dataset.key));
+    list.replaceChildren();
+    list.append(onlineGroup("Committee", result.committee, "committee", expanded),
+      onlineGroup("Guests", result.guests, "guests", expanded, true));
+    for (const team of result.teams) {
+      const number = `Team ${String(team.id).padStart(2, "0")}`;
+      const title = team.name.trim().toLowerCase() === number.toLowerCase() ? number : `${number} - ${team.name}`;
+      list.append(onlineGroup(title, team.users, `team-${team.id}`, expanded));
+    }
+    $("#online-count").textContent = `Online: ${result.total}`;
+  } catch (error) { if (token === session) message(error.message); }
+  finally { onlineBusy = false; }
+}
+
 async function refresh() {
   if (!session || refreshing) return;
   refreshing = true;
+  const token = session;
   try {
-    board = await rpc("bco_mobile_read", { p_token: session });
+    const updated = await rpc("bco_mobile_read", { p_token: token });
+    if (token !== session) return;
+    board = updated;
     $("#login").hidden = true;
     $("#identity").hidden = false;
     $("#navigation").hidden = false;
     render();
     showTab(currentTab);
+    try {
+      const online = await rpc("bco_mobile_online_count", { p_token: token });
+      if (token === session) $("#online-count").textContent = `Online: ${online.total}`;
+    } catch { if (token === session) $("#online-count").textContent = "Online: --"; }
+    if (currentTab === "online") loadOnline();
   } catch (error) {
+    if (token !== session) return;
     if (error.message.includes("Session expired") || error.message.includes("scoreboard has closed")) {
       sessionStorage.removeItem(sessionKey);
       session = null;
@@ -450,16 +537,21 @@ $("#login-form").addEventListener("submit", async (event) => {
   const button = form.querySelector('button[type="submit"]');
   button.disabled = true;
   try {
+    const display = form.elements.display.value.trim();
+    if ((form.elements.display.required || display) &&
+        (!display || Array.from(display).length > 20 || !/^[\p{L} ]+$/u.test(display) || !/\p{L}/u.test(display))) {
+      throw new Error("Display name must be 1 to 20 letters and spaces only.");
+    }
     const result = await rpc("bco_mobile_login", { p_role: selectedRole, p_client: client,
       p_employee: form.elements.employee.value.trim() || null, p_pin: form.elements.pin.value || null,
-      p_name: form.elements.display.value.trim() || null });
+      p_name: display || null });
     if (result.switch_guest) { chooseRole("guest"); message(result.error); return; }
     if (result.error) throw new Error(result.error);
     if (result.needs_name) {
       $("#display-label").hidden = false;
       form.elements.display.required = true;
       form.elements.display.focus();
-      message("Welcome! Choose your display name to finish signing in.");
+      message("Enter a display name of up to 20 letters and spaces.");
       return;
     }
     session = result.token;
@@ -542,6 +634,7 @@ $("#signout").addEventListener("click", async () => {
   board = null;
   avatarMembers = null;
   avatarMembersError = false;
+  $("#online-count").textContent = "Online: --";
   currentTab = "board";
   chatIds = "";
   teamSearchVersion++;
@@ -553,6 +646,7 @@ $("#signout").addEventListener("click", async () => {
   $("#chat-emojis").hidden = true;
   $("#emoji-toggle").setAttribute("aria-expanded", "false");
   $("#search-results").replaceChildren();
+  $("#online-results").replaceChildren();
   $("#avatar-directory").replaceChildren();
   $("#member-search").value = "";
   $("#avatar-search").value = "";
