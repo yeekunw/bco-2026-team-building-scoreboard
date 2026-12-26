@@ -2,48 +2,27 @@
 
 const $ = (selector) => document.querySelector(selector);
 const config = window.BCO_CONFIG;
-const sessionKey = "bco-2026-session";
-const photoKey = "bco-2026-photo";
-const closeTime = Date.parse("2027-01-23T23:59:59+08:00");
+const sessionKey = "bco-2026-mobile-session";
+const clientKey = "bco-2026-mobile-client";
+let client = localStorage.getItem(clientKey);
+if (!client) {
+  client = crypto.randomUUID();
+  localStorage.setItem(clientKey, client);
+}
 let session = sessionStorage.getItem(sessionKey);
 let board = null;
+let selectedRole = null;
+let currentTab = "board";
 let editing = null;
 let refreshing = false;
-let currentTab = "home";
-let awaitingPin = false;
+let chatBusy = false;
+let chatIds = "";
+let avatarGenerator = null;
+let avatarLibraryFailed = false;
+const avatarCache = new Map();
+const avatarColors = ["b6e3d4", "f6d69d", "c5d6ef", "f2bfbd", "d8c8ed", "e2edb7"];
 
-function message(text) {
-  $("#notice").textContent = text;
-}
-
-async function rpc(name, payload) {
-  if (!config.supabaseUrl || !config.supabaseKey) {
-    throw new Error("Setup required: add the Supabase project URL and publishable key to config.js.");
-  }
-  const response = await fetch(`${config.supabaseUrl.replace(/\/$/, "")}/rest/v1/rpc/${name}`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      apikey: config.supabaseKey
-    },
-    body: JSON.stringify(payload)
-  });
-  const raw = await response.text();
-  let data;
-  try {
-    data = raw ? JSON.parse(raw) : null;
-  } catch {
-    throw new Error(`Server returned an invalid response (HTTP ${response.status}).`);
-  }
-  if (!response.ok || (data && data.error)) {
-    if (data && data.code === "23505" && (data.message || "").includes("bco_2026_teams_name_unique")) {
-      throw new Error("That country was selected by another team. Close the editor and try another.");
-    }
-    throw new Error((data && (data.message || data.error)) || `Request failed (HTTP ${response.status}).`);
-  }
-  return data;
-}
-
+function message(text) { $("#notice").textContent = text; }
 function element(tag, text, className) {
   const item = document.createElement(tag);
   if (text !== null) item.textContent = text;
@@ -51,230 +30,302 @@ function element(tag, text, className) {
   return item;
 }
 
-function total(team) {
-  if ("total" in team) return BigInt(team.total);
-  return ["late", "boom", "quiz", "speedy", "flip"].reduce(
-    (sum, key) => sum + BigInt(team[key]), 0n
-  ) + team.performance.reduce((sum, item) => sum + BigInt(item.score), 0n);
+async function rpc(name, payload) {
+  if (!config || !config.supabaseUrl || !config.supabaseKey) throw new Error("Add the Supabase URL and publishable key to config.js.");
+  const response = await fetch(`${config.supabaseUrl.replace(/\/$/, "")}/rest/v1/rpc/${name}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: config.supabaseKey },
+    body: JSON.stringify(payload)
+  });
+  const raw = await response.text();
+  let data;
+  try { data = raw ? JSON.parse(raw) : null; }
+  catch { throw new Error(`Invalid server response (HTTP ${response.status}).`); }
+  if (!response.ok) throw new Error(data?.message || `Request failed (HTTP ${response.status}).`);
+  return data;
 }
 
-function rankedTeams(teams) {
-  const sorted = teams.map((team) => ({ team, score: total(team) }));
-  sorted.sort((a, b) => {
-    const difference = b.score - a.score;
-    return difference > 0n ? 1 : difference < 0n ? -1 : a.team.id - b.team.id;
+function chooseRole(role) {
+  selectedRole = role;
+  const form = $("#login-form");
+  form.reset();
+  form.elements.pin.type = "password";
+  $("#toggle-pin").textContent = "Show";
+  $("#toggle-pin").setAttribute("aria-pressed", "false");
+  $("#toggle-pin").setAttribute("aria-label", "Show PIN");
+  form.hidden = false;
+  $("#login-title").textContent = { guest: "Guest Login", member: "AR Member Login", committee: "Committee Login" }[role];
+  $("#employee-label").hidden = role === "guest";
+  $("#display-label").hidden = role !== "guest";
+  $("#pin-label").hidden = role === "member";
+  form.elements.employee.required = role !== "guest";
+  form.elements.display.required = role === "guest";
+  form.elements.pin.required = role !== "member";
+  document.querySelectorAll("[data-role]").forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.role === role)));
+  (role === "guest" ? form.elements.display : form.elements.employee).focus();
+}
+
+function showLanding() {
+  $("#login").hidden = false;
+  $("#identity").hidden = true;
+  $("#navigation").hidden = true;
+  ["board", "chart-view", "committee-view", "avatar-view", "chat-view"].forEach((id) => { document.getElementById(id).hidden = true; });
+  $("#login-form").hidden = true;
+  document.querySelectorAll("[data-role]").forEach((button) => button.setAttribute("aria-pressed", "false"));
+}
+
+function showTab(tab) {
+  if (!board) return;
+  const allowed = board.role === "guest" ? ["board", "chart", "committee", "avatar"] : ["board", "chart", "committee", "avatar", "chat"];
+  const previousTab = currentTab;
+  currentTab = allowed.includes(tab) ? tab : "board";
+  for (const [name, id] of [["board", "board"], ["chart", "chart-view"], ["committee", "committee-view"], ["avatar", "avatar-view"], ["chat", "chat-view"]]) {
+    document.getElementById(id).hidden = currentTab !== name;
+  }
+  document.querySelectorAll("#navigation [data-tab]").forEach((button) => {
+    button.hidden = !allowed.includes(button.dataset.tab);
+    if (button.dataset.tab === currentTab) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
   });
+  if (currentTab === "avatar" && previousTab !== "avatar") populateAvatarTeams();
+  if (currentTab === "chat") loadChat();
+}
+
+function appearanceFor(team) {
+  const value = team.avatar || {};
+  return {
+    look: Number.isInteger(value.look) && value.look >= 1 && value.look <= 30 ? value.look : team.id,
+    glasses: value.glasses === true,
+    background: avatarColors.includes(value.background) ? value.background : "c5d6ef"
+  };
+}
+
+function avatarUri(appearance) {
+  if (!avatarGenerator) return null;
+  const key = JSON.stringify(appearance);
+  if (!avatarCache.has(key)) avatarCache.set(key, avatarGenerator(appearance));
+  return avatarCache.get(key);
+}
+
+function avatarBadge(team, className = "team-avatar") {
+  const badge = element("div", null, className);
+  badge.setAttribute("aria-hidden", "true");
+  const fallback = element("span", String(team.id).padStart(2, "0"));
+  badge.append(fallback);
+  const uri = avatarUri(appearanceFor(team));
+  if (uri) {
+    const image = element("img");
+    image.alt = "";
+    image.onload = () => { fallback.hidden = true; };
+    image.onerror = () => { image.hidden = true; fallback.hidden = false; };
+    image.src = uri;
+    badge.append(image);
+  }
+  return badge;
+}
+
+function populateAvatarTeams() {
+  const select = $("#avatar-team");
+  const previous = select.value;
+  select.replaceChildren();
+  for (const team of [...board.teams].sort((first, second) => first.id - second.id)) {
+    const option = element("option", `Team ${String(team.id).padStart(2, "0")} - ${team.name}`);
+    option.value = String(team.id);
+    select.append(option);
+  }
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  else {
+    const editable = board.teams.find((team) => team.can_edit_avatar);
+    if (editable) select.value = String(editable.id);
+  }
+  loadAvatarSelection();
+}
+
+function loadAvatarSelection() {
+  const form = $("#avatar-form");
+  const team = board?.teams.find((item) => String(item.id) === form.elements.team.value);
+  const editable = !!team?.can_edit_avatar;
+  $("#avatar-options").disabled = !editable;
+  $("#avatar-permission").textContent = team ? (editable ? "" : "Only this team's selected leader or a committee member can edit its avatar.") : "No teams available.";
+  $("#avatar-error").textContent = "";
+  if (!team) return;
+  const appearance = appearanceFor(team);
+  form.elements.look.value = String(appearance.look);
+  form.elements.glasses.checked = appearance.glasses;
+  form.elements.background.value = appearance.background;
+  updateAvatarPreview();
+}
+
+function updateAvatarPreview() {
+  const form = $("#avatar-form");
+  const team = board?.teams.find((item) => String(item.id) === form.elements.team.value);
+  if (!team) return;
+  const look = Number(form.elements.look.value);
+  if (!Number.isInteger(look) || look < 1 || look > 30) return;
+  const appearance = { look, glasses: form.elements.glasses.checked, background: form.elements.background.value };
+  const uri = avatarUri(appearance);
+  const image = $("#avatar-preview");
+  const fallback = $("#avatar-fallback");
+  fallback.textContent = `Team ${String(team.id).padStart(2, "0")}`;
+  fallback.hidden = !!uri;
+  image.hidden = !uri;
+  if (uri) image.src = uri;
+  if (avatarLibraryFailed) $("#avatar-error").textContent = "Avatar images could not load. Check your internet connection.";
+}
+
+function renderTeams() {
+  const list = $("#team-list");
+  list.replaceChildren();
+  const search = $("#team-search").value.trim().toLowerCase();
+  const teams = [...board.teams].sort((first, second) => first.id - second.id).filter((team) =>
+    `${team.name} team ${String(team.id).padStart(2, "0")} ${team.id}`.toLowerCase().includes(search));
+  if (!teams.length) list.append(element("p", "No teams found.", "muted"));
+  for (const team of teams) {
+    const card = element("article", null, "team-card");
+    const header = element("div", null, "team-header");
+    const title = element("div", null, "team-title");
+    title.append(element("small", `TEAM ${String(team.id).padStart(2, "0")}`), element("h3", team.name));
+    if (team.leader) title.append(element("p", `Leader: ${team.leader}`, "leader"));
+    const score = element("div", null, "score");
+    score.append(element("strong", team.total), element("small", "POINTS"));
+    header.append(avatarBadge(team), title, score);
+    card.append(header);
+    if (board.role === "committee") {
+      const details = element("div", null, "breakdown");
+      for (const [label, value] of [["Late", team.late], ["Boom", team.boom], ["Quiz", team.quiz], ["Speedy", team.speedy], ["Flip", team.flip], ["My performance", team.performance]]) {
+        const row = element("div");
+        row.append(element("span", label), element("strong", value));
+        details.append(row);
+      }
+      const edit = element("button", "Edit team", "secondary edit-button");
+      edit.type = "button";
+      edit.addEventListener("click", async () => {
+        edit.disabled = true;
+        try {
+          const countries = await rpc("bco_2026_countries", { p_token: session });
+          openEditor(team, countries);
+        } catch (error) { message(error.message); }
+        finally { edit.disabled = false; }
+      });
+      card.append(details, edit);
+    }
+    list.append(card);
+  }
+}
+
+function rankedTeams() {
+  const sorted = [...board.teams].sort((first, second) => {
+    const difference = BigInt(second.total) - BigInt(first.total);
+    return difference > 0n ? 1 : difference < 0n ? -1 : first.id - second.id;
+  });
+  let previous = null;
   let rank = 0;
-  let lastScore = null;
-  return sorted.map((entry, index) => {
-    if (lastScore === null || entry.score !== lastScore) rank = index + 1;
-    lastScore = entry.score;
-    return { ...entry, rank };
+  return sorted.map((team, index) => {
+    const score = BigInt(team.total);
+    if (score !== previous) rank = index + 1;
+    previous = score;
+    return { team, rank };
   });
+}
+
+function renderPodium(ranked) {
+  const podium = $("#podium");
+  podium.replaceChildren();
+  ranked.slice(0, 3).forEach(({ team, rank }, index) => {
+    const item = element("li", null, `podium-team podium-position-${index + 1}`);
+    const badge = avatarBadge(team, "podium-badge");
+    const details = element("div", null, "podium-details");
+    details.append(element("span", `#${rank}`, "podium-rank"),
+      element("strong", team.name, "podium-name"),
+      element("span", `Team ${String(team.id).padStart(2, "0")}`, "podium-number"),
+      element("span", `${team.total} pts`, "podium-score"));
+    item.append(badge, details);
+    podium.append(item);
+  });
+  if (!ranked.length) podium.append(element("li", "No team scores yet.", "muted"));
 }
 
 function renderTopFive(ranked) {
   const list = $("#top-five-chart");
   list.replaceChildren();
-  const top = ranked.slice(0, 5);
-  if (!top.length) {
-    list.append(element("li", "No team scores yet.", "hint"));
-    return;
-  }
-  const minimum = top.reduce((value, entry) => entry.score < value ? entry.score : value, 0n);
-  const maximum = top.reduce((value, entry) => entry.score > value ? entry.score : value, 0n);
-  const range = maximum - minimum;
-  const position = (value) => range === 0n ? 50 : Number((value - minimum) * 10000n / range) / 100;
-  const zero = position(0n);
-  top.forEach(({ team, score, rank }) => {
-    const row = element("li", null, "chart-row");
-    const label = element("div", null, "chart-label");
-    const name = element("div", null, "chart-name");
-    name.append(element("strong", team.name),
-      element("small", `Team ${String(team.id).padStart(2, "0")}`));
-    label.append(element("span", `#${rank}`, "chart-rank"), name,
-      element("span", `${score} pts`, "chart-score"));
-    const track = element("div", null, "chart-track");
-    track.setAttribute("aria-hidden", "true");
-    const axis = element("span", null, "chart-zero");
-    axis.style.left = `${zero}%`;
-    const bar = element("span", null, "chart-bar");
-    if (rank <= 3) bar.classList.add(`rank-${rank}`);
-    const end = position(score);
-    bar.style.left = `${Math.min(zero, end)}%`;
-    bar.style.width = `${Math.abs(end - zero)}%`;
-    track.append(axis, bar);
-    row.append(label, track);
+  ranked.slice(0, 5).forEach(({ team, rank }) => {
+    const row = element("li", null, "top-row");
+    const title = element("div", null, "top-name");
+    title.append(element("strong", team.name), element("small", `Team ${String(team.id).padStart(2, "0")}`));
+    const score = element("div", null, "score");
+    score.append(element("strong", team.total), element("small", "POINTS"));
+    row.append(element("span", String(rank).padStart(2, "0"), "top-rank"), avatarBadge(team), title, score);
     list.append(row);
   });
+  if (!ranked.length) list.append(element("li", "No team scores yet.", "muted"));
+}
+
+function renderCommittee() {
+  const list = $("#committee-list");
+  list.replaceChildren();
+  for (const person of board.committee) {
+    const item = element("li", null, "committee-row");
+    item.append(element("strong", person.name), element("span", person.department || "Department not listed"));
+    list.append(item);
+  }
+  if (!board.committee.length) list.append(element("li", "No committee members imported yet.", "muted"));
 }
 
 function render() {
-  const list = $("#team-list");
-  const expanded = new Set([...list.querySelectorAll("details[open]")].map((item) => item.dataset.key));
-  list.replaceChildren();
-  const sorted = rankedTeams(board.teams);
-  renderTopFive(sorted);
-  sorted.forEach(({ team, score, rank }) => {
-    const card = element("article", null, "team-card");
-    const header = element("div", null, "team-header");
-    header.append(element("span", `#${rank}`, "rank"));
-    const title = element("div", null, "team-title");
-    title.append(element("h3", team.name), element("small", `Team ${String(team.id).padStart(2, "0")}`));
-    header.append(title, element("span", score.toString(), "total"));
-    card.append(header);
-    if (board.committee_id !== null) {
-      if (!Array.isArray(team.performance)) {
-        throw new Error("Performance scores are unavailable. Update the scoreboard database.");
-      }
-      const breakdown = element("div", null, "breakdown");
-      const performance = team.performance.reduce((sum, item) => sum + BigInt(item.score), 0n);
-      [
-        ["Late demerit", team.late], ["Boom", team.boom], ["Quiz", team.quiz],
-        ["Speedy Number", team.speedy], ["Flip Bottle", team.flip], ["Performance", performance.toString()]
-      ].forEach(([label, value]) => {
-        const row = element("div");
-        row.append(element("span", label), element("strong", value));
-        breakdown.append(row);
-      });
-      card.append(breakdown);
-    }
-    const details = element("details", null, "details");
-    details.dataset.key = `performance-${team.id}`;
-    details.open = expanded.has(details.dataset.key);
-    details.append(element("summary", "Performance breakdown"));
-    const judges = element("ul");
-    if (!Array.isArray(team.performance)) {
-      judges.append(element("li", "Unavailable. The scoreboard database needs updating."));
-    } else if (!team.performance.length) {
-      judges.append(element("li", "No performance scores yet"));
-    } else {
-      team.performance.forEach((item) => judges.append(element("li", `${item.name}: ${item.score}`)));
-    }
-    details.append(judges);
-    card.append(details);
-    const members = element("details", null, "details");
-    members.dataset.key = `members-${team.id}`;
-    members.open = expanded.has(members.dataset.key);
-    members.append(element("summary", `Team members (${team.members.length})`));
-    const names = element("ul");
-    if (!team.members.length) names.append(element("li", "No team members imported yet"));
-    team.members.forEach((member) => {
-      const item = element("li");
-      if (typeof member === "string") {
-        item.textContent = member;
-      } else if (member.is_committee) {
-        item.append(element("mark", `${member.name} (Committee)`, "committee-member"));
-      } else {
-        item.textContent = member.name;
-      }
-      names.append(item);
-    });
-    members.append(names);
-    card.append(members);
-    if (board.committee_id !== null) {
-      const button = element("button", "Edit team", "secondary");
-      button.type = "button";
-      button.addEventListener("click", async () => {
-        button.disabled = true;
-        try {
-          const countries = await rpc("bco_2026_countries", { p_token: session });
-          openEditor(team, countries);
-        } catch (error) {
-          message(error.message);
-        } finally {
-          button.disabled = false;
-        }
-      });
-      card.append(button);
-    }
-    list.append(card);
-  });
-  $("#visitors").textContent = `Visitors online: ${board.active}`;
-  $("#role").textContent = board.committee_id === null ? "Guest" : "Committee";
-  $("#profile-name").textContent = board.display_name || "Your profile";
-  $("#profile-role").textContent = board.committee_id === null ? "Guest" : "Committee";
-  $("#switch-committee").hidden = board.committee_id !== null || !board.eligible_committee;
-}
-
-function showTab(tab) {
-  currentTab = tab;
-  $("#home-view").hidden = tab !== "home";
-  $("#board").hidden = tab !== "rankings";
-  $("#chart-view").hidden = tab !== "chart";
-  $("#profile-view").hidden = tab !== "profile";
-  document.querySelectorAll("#navigation button").forEach((button) => {
-    if (button.dataset.tab === tab) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
-  });
-}
-
-function showLanding() {
-  $("#login").hidden = false;
-  $("#home-view").hidden = true;
-  $("#board").hidden = true;
-  $("#chart-view").hidden = true;
-  $("#profile-view").hidden = true;
-  $("#navigation").hidden = true;
-  resetLoginForm();
-  $("#visitors").textContent = "Visitors: —";
-}
-
-function displayPhoto() {
-  const photo = sessionStorage.getItem(photoKey);
-  $("#avatar").hidden = !photo;
-  $("#avatar-placeholder").hidden = !!photo;
-  if (photo) $("#avatar").src = photo;
-  else $("#avatar").removeAttribute("src");
-}
-
-function updateCountdown() {
-  const remaining = closeTime - Date.now();
-  if (remaining <= 0) {
-    $("#countdown").textContent = "Event page closed";
-    return;
-  }
-  const days = Math.floor(remaining / 86400000);
-  const hours = Math.floor((remaining % 86400000) / 3600000);
-  const minutes = Math.floor((remaining % 3600000) / 60000);
-  $("#countdown").textContent = `Closes in ${days}d ${hours}h ${minutes}m`;
+  $("#identity-name").textContent = board.display_name;
+  $("#role").textContent = { guest: "Guest", member: "AR Member", committee: "Committee" }[board.role];
+  const ranked = rankedTeams();
+  renderPodium(ranked);
+  renderTeams();
+  renderTopFive(ranked);
+  renderCommittee();
 }
 
 async function refresh() {
   if (!session || refreshing) return;
   refreshing = true;
   try {
-    board = await rpc("bco_2026_read", { p_token: session });
+    board = await rpc("bco_mobile_read", { p_token: session });
     $("#login").hidden = true;
+    $("#identity").hidden = false;
     $("#navigation").hidden = false;
-    showTab(currentTab);
-    $("#connection").textContent = "Live";
-    message("");
     render();
-    displayPhoto();
+    showTab(currentTab);
   } catch (error) {
-    $("#connection").textContent = "Not connected";
-    message(error.message);
-    if (error.message.includes("Session expired")) {
+    if (error.message.includes("Session expired") || error.message.includes("scoreboard has closed")) {
       sessionStorage.removeItem(sessionKey);
-      sessionStorage.removeItem(photoKey);
       session = null;
       board = null;
       showLanding();
     }
-  } finally {
-    refreshing = false;
-  }
+    message(error.message);
+  } finally { refreshing = false; }
 }
 
-function resetLoginForm() {
-  const form = $("#login-form");
-  form.reset();
-  form.elements.employee.readOnly = false;
-  form.elements.pin.required = false;
-  $("#pin-label").hidden = true;
-  $("#change-employee").hidden = true;
-  awaitingPin = false;
+async function loadChat(text = null) {
+  if (!session || chatBusy || !board || board.role === "guest") return false;
+  chatBusy = true;
+  try {
+    const messages = await rpc("bco_mobile_chat", { p_token: session, p_message: text });
+    const ids = messages.map((item) => item.id).join(",");
+    if (ids !== chatIds) {
+      chatIds = ids;
+      const list = $("#chat-messages");
+      const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 100;
+      list.replaceChildren();
+      for (const item of messages) {
+        const bubble = element("article", null, "chat-bubble");
+        const info = element("div", null, "chat-info");
+        const time = new Date(item.created_at);
+        info.append(element("strong", item.name), element("time", time.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })));
+        bubble.append(info, element("p", item.message));
+        list.append(bubble);
+      }
+      if (nearBottom || text !== null) list.scrollTop = list.scrollHeight;
+    }
+    return true;
+  } catch (error) { message(error.message); return false; }
+  finally { chatBusy = false; }
 }
 
 function openEditor(team, countries) {
@@ -283,32 +334,28 @@ function openEditor(team, countries) {
   const select = form.elements.name;
   select.replaceChildren();
   const normalized = (name) => name.trim().toUpperCase();
-  const selectedCountry = countries.find((country) => normalized(country) === normalized(team.name));
   const defaultName = `Team ${String(team.id).padStart(2, "0")}`;
-  if (!selectedCountry) {
-    const current = element("option", `Keep current name: ${team.name}`);
-    current.value = team.name;
-    select.append(current);
-  } else {
-    const release = element("option", `Release country (${defaultName})`);
-    release.value = defaultName;
-    release.disabled = board.teams.some((other) =>
-      other.id !== team.id && normalized(other.name) === normalized(defaultName));
-    select.append(release);
-  }
-  for (const country of countries) {
-    const used = board.teams.some((other) =>
-      other.id !== team.id && normalized(other.name) === normalized(country));
-    const option = element("option", used ? `${country} (already selected)` : country);
-    option.value = country;
-    option.disabled = used;
+  const names = [...new Set([team.name, defaultName, ...countries])];
+  for (const name of names) {
+    const option = element("option", name);
+    option.value = name;
+    option.disabled = board.teams.some((other) => other.id !== team.id && normalized(other.name) === normalized(name));
     select.append(option);
   }
-  select.value = selectedCountry || team.name;
-  for (const key of ["boom", "quiz", "speedy", "flip"]) form.elements[key].value = team[key];
+  select.value = team.name;
+  const leader = form.elements.leader;
+  leader.replaceChildren();
+  const empty = element("option", "Not selected");
+  empty.value = "";
+  leader.append(empty);
+  for (const member of team.members) {
+    const option = element("option", member.name);
+    option.value = member.id;
+    leader.append(option);
+  }
+  leader.value = team.leader_id || "";
+  for (const key of ["boom", "quiz", "speedy", "flip", "performance"]) form.elements[key].value = team[key];
   form.elements.late.value = (-BigInt(team.late)).toString();
-  const own = team.performance.find((item) => item.judge_id === board.committee_id);
-  form.elements.performance.value = own ? own.score : "0";
   $("#edit-title").textContent = `Edit Team ${String(team.id).padStart(2, "0")}`;
   $("#edit-error").textContent = "";
   $("#edit-dialog").showModal();
@@ -319,102 +366,76 @@ function whole(value) {
   return BigInt(value);
 }
 
-$("#change-employee").addEventListener("click", () => {
-  const form = $("#login-form");
-  form.elements.employee.readOnly = false;
-  form.elements.pin.value = "";
-  form.elements.pin.required = false;
-  $("#pin-label").hidden = true;
-  $("#change-employee").hidden = true;
-  awaitingPin = false;
-  message("");
-  form.elements.employee.focus();
+document.querySelectorAll("[data-role]").forEach((button) => button.addEventListener("click", () => { message(""); chooseRole(button.dataset.role); }));
+$("#change-login").addEventListener("click", () => { $("#login-form").hidden = true; message(""); });
+$("#toggle-pin").addEventListener("click", (event) => {
+  const pin = $("#login-pin");
+  const visible = pin.type === "password";
+  pin.type = visible ? "text" : "password";
+  event.currentTarget.textContent = visible ? "Hide" : "Show";
+  event.currentTarget.setAttribute("aria-pressed", String(visible));
+  event.currentTarget.setAttribute("aria-label", visible ? "Hide PIN" : "Show PIN");
 });
 $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   const button = form.querySelector('button[type="submit"]');
-  const changeButton = $("#change-employee");
   button.disabled = true;
-  changeButton.disabled = true;
-  form.elements.employee.readOnly = true;
   try {
-    const employee = form.elements.employee.value.trim();
-    const name = form.elements.display.value.trim();
-    if (!employee || !name) throw new Error("Enter an employee ID and display name.");
-    if (!awaitingPin) {
-      const role = await rpc("bco_2026_role", { p_employee_id: employee });
-      if (role.committee) {
-        awaitingPin = true;
-        $("#pin-label").hidden = false;
-        form.elements.pin.required = true;
-        changeButton.hidden = false;
-        message("Committee member: enter the shared PIN.");
-        form.elements.pin.focus();
-        return;
-      }
+    const result = await rpc("bco_mobile_login", { p_role: selectedRole, p_client: client,
+      p_employee: form.elements.employee.value.trim() || null, p_pin: form.elements.pin.value || null,
+      p_name: form.elements.display.value.trim() || null });
+    if (result.switch_guest) { chooseRole("guest"); message(result.error); return; }
+    if (result.error) throw new Error(result.error);
+    if (result.needs_name) {
+      $("#display-label").hidden = false;
+      form.elements.display.required = true;
+      form.elements.display.focus();
+      message("Welcome! Choose your display name to finish signing in.");
+      return;
     }
-    const payload = { p_employee_id: employee, p_name: name };
-    if (awaitingPin) payload.p_pin = form.elements.pin.value;
-    const data = await rpc("bco_2026_login", payload);
-    session = data.token;
+    session = result.token;
     sessionStorage.setItem(sessionKey, session);
-    resetLoginForm();
-    currentTab = "home";
+    currentTab = "board";
+    message("");
     await refresh();
-    if (data.pin_rejected && board) message("Five incorrect PIN attempts. You are signed in as a guest.");
-  } catch (error) {
-    message(error.message);
-  } finally {
-    button.disabled = false;
-    changeButton.disabled = false;
-    if (!awaitingPin) form.elements.employee.readOnly = false;
-  }
+  } catch (error) { message(error.message); }
+  finally { button.disabled = false; }
 });
-document.querySelectorAll("#navigation button").forEach((button) => {
-  button.addEventListener("click", () => showTab(button.dataset.tab));
+document.querySelectorAll("#navigation [data-tab]").forEach((button) => button.addEventListener("click", () => showTab(button.dataset.tab)));
+$("#nav-switch").addEventListener("click", () => $("#signout").click());
+$("#team-search").addEventListener("input", () => { if (board) renderTeams(); });
+$("#avatar-team").addEventListener("change", loadAvatarSelection);
+$("#avatar-options").addEventListener("input", updateAvatarPreview);
+$("#avatar-options").addEventListener("change", updateAvatarPreview);
+$("#avatar-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const team = board?.teams.find((item) => String(item.id) === form.elements.team.value);
+  if (!team?.can_edit_avatar) return;
+  const button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    const appearance = { look: Number(form.elements.look.value), glasses: form.elements.glasses.checked, background: form.elements.background.value };
+    const result = await rpc("bco_mobile_avatar_save", { p_token: session, p_team: team.id, p_appearance: appearance });
+    if (result?.error) throw new Error(result.error);
+    team.avatar = appearance;
+    render();
+    $("#avatar-error").textContent = "";
+    $("#avatar-permission").textContent = "Avatar saved.";
+  } catch (error) { $("#avatar-error").textContent = error.message; }
+  finally { button.disabled = false; }
 });
-$("#open-rankings").addEventListener("click", () => showTab("rankings"));
-$("#photo").addEventListener("change", (event) => {
-  const input = event.currentTarget;
-  const file = input.files[0];
-  if (!file) return;
-  if (!file.type.startsWith("image/") || file.size > 5 * 1024 * 1024) {
-    message("Choose an image smaller than 5 MB.");
-    input.value = "";
-    return;
-  }
-  const url = URL.createObjectURL(file);
-  const image = new Image();
-  image.onload = () => {
-    try {
-      const scale = Math.min(256 / image.width, 256 / image.height, 1);
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.max(1, Math.round(image.width * scale));
-      canvas.height = Math.max(1, Math.round(image.height * scale));
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Unable to process this picture.");
-      context.drawImage(image, 0, 0, canvas.width, canvas.height);
-      sessionStorage.setItem(photoKey, canvas.toDataURL("image/jpeg", 0.82));
-      displayPhoto();
-      message("");
-    } catch (error) {
-      message(`Could not save your picture on this device: ${error.message}`);
-    } finally {
-      URL.revokeObjectURL(url);
-      input.value = "";
-    }
-  };
-  image.onerror = () => {
-    URL.revokeObjectURL(url);
-    input.value = "";
-    message("Could not read that picture. Choose a valid image.");
-  };
-  image.src = url;
-});
-$("#remove-photo").addEventListener("click", () => {
-  sessionStorage.removeItem(photoKey);
-  displayPhoto();
+$("#chat-input").addEventListener("input", (event) => { $("#chat-count").textContent = `${event.target.value.length} / 100`; });
+$("#chat-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = $("#chat-input");
+  const text = input.value.trim();
+  if (!text) return;
+  const button = event.currentTarget.querySelector("button");
+  button.disabled = true;
+  if (await loadChat(text)) { input.value = ""; $("#chat-count").textContent = "0 / 100"; message(""); }
+  button.disabled = false;
 });
 $("#cancel-edit").addEventListener("click", () => $("#edit-dialog").close());
 $("#edit-form").addEventListener("submit", async (event) => {
@@ -423,54 +444,50 @@ $("#edit-form").addEventListener("submit", async (event) => {
   const button = form.querySelector('button[type="submit"]');
   try {
     const late = whole(form.elements.late.value);
-    if (late !== 0n && (late < 10n || late > 100n)) {
-      throw new Error("Late demerit must be 0 or between 10 and 100.");
-    }
-    const payload = {
-      p_token: session, p_team: editing.id, p_version: editing.version,
-      p_name: form.elements.name.value.trim(), p_late: (-late).toString(),
-      p_boom: whole(form.elements.boom.value).toString(),
-      p_quiz: whole(form.elements.quiz.value).toString(),
-      p_speedy: whole(form.elements.speedy.value).toString(),
-      p_flip: whole(form.elements.flip.value).toString(),
-      p_performance: whole(form.elements.performance.value).toString()
-    };
+    if (late !== 0n && (late < 10n || late > 100n)) throw new Error("Late demerit must be 0 or between 10 and 100.");
+    const payload = { p_token: session, p_team: editing.id, p_version: editing.version, p_name: form.elements.name.value,
+      p_leader: form.elements.leader.value || null, p_late: (-late).toString(),
+      p_boom: whole(form.elements.boom.value).toString(), p_quiz: whole(form.elements.quiz.value).toString(),
+      p_speedy: whole(form.elements.speedy.value).toString(), p_flip: whole(form.elements.flip.value).toString(),
+      p_performance: whole(form.elements.performance.value).toString() };
     button.disabled = true;
-    await rpc("bco_2026_save", payload);
+    const result = await rpc("bco_mobile_save", payload);
+    if (result?.error) throw new Error(result.error);
     $("#edit-dialog").close();
     await refresh();
-  } catch (error) {
-    $("#edit-error").textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
+  } catch (error) { $("#edit-error").textContent = error.message; }
+  finally { button.disabled = false; }
 });
-async function signOut(switchToCommittee) {
-  $("#signout").disabled = true;
-  $("#switch-committee").disabled = true;
-  try {
-    await rpc("bco_2026_logout", { p_token: session });
-    sessionStorage.removeItem(sessionKey);
-    sessionStorage.removeItem(photoKey);
-    session = null;
-    board = null;
-    currentTab = "home";
-    showLanding();
-    displayPhoto();
-    $("#connection").textContent = "Not connected";
-    message(switchToCommittee ? "Enter your employee ID to sign in as committee." : "");
-  } catch (error) {
-    message(error.message);
-  } finally {
-    $("#signout").disabled = false;
-    $("#switch-committee").disabled = false;
-  }
-}
-$("#signout").addEventListener("click", () => signOut(false));
-$("#switch-committee").addEventListener("click", () => signOut(true));
-
-updateCountdown();
-setInterval(updateCountdown, 30000);
-setInterval(refresh, 30000);
+$("#signout").addEventListener("click", async () => {
+  const token = session;
+  sessionStorage.removeItem(sessionKey);
+  session = null;
+  board = null;
+  currentTab = "board";
+  chatIds = "";
+  $("#chat-messages").replaceChildren();
+  $("#team-search").value = "";
+  showLanding();
+  message("");
+  try { await rpc("bco_2026_logout", { p_token: token }); } catch { message("Signed out on this device; the server session could not be revoked."); }
+});
+setInterval(() => { if (!document.hidden) refresh(); }, 15000);
+setInterval(() => { if (!document.hidden && currentTab === "chat") loadChat(); }, 4000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+Promise.all([
+  import("https://esm.sh/@dicebear/core@9.2.4"),
+  import("https://esm.sh/@dicebear/notionists@9.2.4")
+]).then(([core, style]) => {
+  avatarGenerator = (appearance) => core.createAvatar(style, {
+    seed: `bco-look-${appearance.look}`,
+    backgroundColor: [appearance.background],
+    glassesProbability: appearance.glasses ? 100 : 0
+  }).toDataUri();
+  if (board) { render(); if (currentTab === "avatar") updateAvatarPreview(); }
+}).catch(() => {
+  avatarGenerator = null;
+  avatarCache.clear();
+  avatarLibraryFailed = true;
+  if (board && currentTab === "avatar") updateAvatarPreview();
+});
 if (session) refresh();
