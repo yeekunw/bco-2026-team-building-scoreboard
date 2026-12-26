@@ -3,7 +3,9 @@
 const $ = (selector) => document.querySelector(selector);
 const config = window.BCO_CONFIG;
 const sessionKey = "bco-2026-mobile-session";
+const sessionStartedKey = "bco-2026-mobile-session-started";
 const clientKey = "bco-2026-mobile-client";
+const shortSessionMinutes = 10;
 let client = localStorage.getItem(clientKey);
 if (!client) {
   client = crypto.randomUUID();
@@ -32,6 +34,20 @@ const countries = [
 ];
 
 function message(text) { $("#notice").textContent = text; }
+
+function updateSessionTimer() {
+  const timer = $("#session-time");
+  if (!timer) return;
+  if (!board || board.role === "committee") { timer.textContent = ""; return; }
+  const started = Number(sessionStorage.getItem(sessionStartedKey) || 0);
+  if (!started) { timer.textContent = ""; return; }
+  const remaining = shortSessionMinutes * 60 * 1000 - (Date.now() - started);
+  if (remaining <= 0) { timer.textContent = "Signing out..."; return; }
+  const seconds = Math.ceil(remaining / 1000);
+  const minutes = Math.floor(seconds / 60);
+  timer.textContent = `Session ${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 function element(tag, text, className) {
   const item = document.createElement(tag);
   if (text !== null) item.textContent = text;
@@ -392,6 +408,20 @@ async function loadOnline() {
 
 async function refresh() {
   if (!session || refreshing) return;
+  if (board && board.role !== "committee") {
+    const started = Number(sessionStorage.getItem(sessionStartedKey) || 0);
+    if (started && Date.now() - started >= shortSessionMinutes * 60 * 1000) {
+      const token = session;
+      sessionStorage.removeItem(sessionKey);
+      sessionStorage.removeItem(sessionStartedKey);
+      session = null;
+      board = null;
+      showLanding();
+      message("Session ended after 10 minutes. Please sign in again.");
+      try { await rpc("bco_2026_logout", { p_token: token }); } catch {}
+      return;
+    }
+  }
   refreshing = true;
   const token = session;
   try {
@@ -402,6 +432,7 @@ async function refresh() {
     $("#identity").hidden = false;
     $("#navigation").hidden = false;
     render();
+    updateSessionTimer();
     showTab(currentTab);
     try {
       const online = await rpc("bco_mobile_online_count", { p_token: token });
@@ -560,6 +591,7 @@ $("#login-form").addEventListener("submit", async (event) => {
     }
     session = result.token;
     sessionStorage.setItem(sessionKey, session);
+    sessionStorage.setItem(sessionStartedKey, String(Date.now()));
     currentTab = "board";
     message("");
     await refresh();
@@ -660,6 +692,7 @@ $("#edit-form").addEventListener("submit", async (event) => {
 $("#signout").addEventListener("click", async () => {
   const token = session;
   sessionStorage.removeItem(sessionKey);
+  sessionStorage.removeItem(sessionStartedKey);
   session = null;
   board = null;
   avatarMembers = null;
@@ -687,7 +720,7 @@ $("#signout").addEventListener("click", async () => {
   message("");
   try { await rpc("bco_2026_logout", { p_token: token }); } catch { message("Signed out on this device; the server session could not be revoked."); }
 });
-setInterval(() => { if (!document.hidden) refresh(); }, 15000);
-setInterval(() => { if (!document.hidden && currentTab === "chat") loadChat(); }, 4000);
+setInterval(() => { updateSessionTimer(); if (!document.hidden) refresh(); }, 60000);
+setInterval(() => { if (!document.hidden && currentTab === "chat") loadChat(); }, 30000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 if (session) refresh();
